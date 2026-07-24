@@ -46,9 +46,11 @@ Future work attaches at these three seams and nowhere else.
 
 - Model / provider: `get_llm()` in `engine.py`, driven by `LLM_PROVIDER`,
   `LLM_MODEL`, `LLM_TEMPERATURE` in `.env`. The active provider is **Sarvam**
-  (`sarvam-30b`, OpenAI-compatible); **Gemini** remains a fallback branch. A
-  fine-tuned checkpoint or an on-prem open-weights model plug in here the same
-  way. The graph never learns which model it is calling.
+  (`sarvam-30b`, OpenAI-compatible); **Gemini** remains a fallback branch. Because
+  `sarvam-30b` is open-weights and served OpenAI-compatibly, a **local / on-prem**
+  server or a **fine-tuned** checkpoint plugs in via `SARVAM_BASE_URL` with **no
+  code change** — see `local_model.md`. The graph never learns which model it is
+  calling.
 - Guardrails: `screen_input()` and `screen_output()` in `api.py`. Every request
   enters and every brief leaves through these two functions. Content
   classification, PII screening and refusal policy attach here without touching
@@ -65,6 +67,17 @@ Future work attaches at these three seams and nowhere else.
 
 ## 7. Change Log
 Every structural edit is recorded here. Newest first.
+
+### 2026-07-25 · Local-model & fine-tuning plan (docs only)
+- **Added `local_model.md`** — grounded plan for running/fine-tuning the
+  open-weights `sarvam-30b` locally. Records the hardware reality (dev machine:
+  RTX 3050 Laptop 4 GB VRAM · 15.3 GB RAM · 73 GB free): **fine-tuning 30b is a
+  cloud-GPU task, not a laptop task**, and local 30b inference is marginal
+  (heavily-quantized GGUF on CPU only). Documents the download options
+  (`sarvamai/sarvam-30b-gguf`), the LoRA/QLoRA cloud path, and the fact that the
+  `get_llm()` seam already supports a local server via `SARVAM_BASE_URL`.
+- **Modified `.env.example`** — added a commented local/on-prem serving block.
+- No code changes: pointing the engine at a local model is configuration only.
 
 ### v0.4 — 2026-07-24 · Query-driven cognitive retrieval
 - **Problem.** A natural-language request (`CJP protest in India and next steps
