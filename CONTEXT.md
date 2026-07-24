@@ -45,9 +45,10 @@ between them so the frontend stays disposable and the backend stays authoritativ
 Future work attaches at these three seams and nowhere else.
 
 - Model / provider: `get_llm()` in `engine.py`, driven by `LLM_PROVIDER`,
-  `LLM_MODEL`, `LLM_TEMPERATURE` in `.env`. Sarvam AI, a fine-tuned checkpoint,
-  or an on-prem open-weights model plug in here. The graph never learns which
-  model it is calling.
+  `LLM_MODEL`, `LLM_TEMPERATURE` in `.env`. The active provider is **Sarvam**
+  (`sarvam-30b`, OpenAI-compatible); **Gemini** remains a fallback branch. A
+  fine-tuned checkpoint or an on-prem open-weights model plug in here the same
+  way. The graph never learns which model it is calling.
 - Guardrails: `screen_input()` and `screen_output()` in `api.py`. Every request
   enters and every brief leaves through these two functions. Content
   classification, PII screening and refusal policy attach here without touching
@@ -59,6 +60,41 @@ Future work attaches at these three seams and nowhere else.
 
 ## 7. Change Log
 Every structural edit is recorded here. Newest first.
+
+### v0.3 — 2026-07-24 · Sarvam provider integration
+- **Modified `intel_engine/engine.py`** — `get_llm()` now returns the active
+  provider. Sarvam is the default (`LLM_PROVIDER=sarvam`, `LLM_MODEL=sarvam-30b`);
+  Gemini is kept as a fallback branch. Sarvam is reached through LangChain's
+  `ChatOpenAI` pointed at `https://api.sarvam.ai/v1` (Sarvam is OpenAI wire-
+  compatible), so **no new dependency** was added — `langchain-openai`, `openai`
+  and `tiktoken` were already installed and verified to import under Smart App
+  Control. `LLM_MODEL` now falls back to a per-provider default when unset.
+- **Modified `intel_engine/engine.py`** — the `research_node` structured-output
+  call is pinned to `method="function_calling"`. Tool calling is the most
+  portable structured-output path across OpenAI-compatible providers and is what
+  Gemini already used internally, so provider swaps need no change there.
+- **Modified `.env.example`** — added `SARVAM_API_KEY` (from
+  `https://dashboard.sarvam.ai`) and `SARVAM_BASE_URL`; flipped the defaults to
+  `LLM_PROVIDER=sarvam` / `LLM_MODEL=sarvam-30b`. `GOOGLE_API_KEY` documented as
+  fallback-only.
+- **Model choice — `sarvam-30b` over `sarvam-105b`.** The workload is a ~200-char
+  NewsAPI teaser in, a short brief out (≈1K input + 1.2K output tokens per
+  article). At ₹2.5/₹10 per 1M in/out that is ≈₹0.04 per 3-source run, so the
+  ₹100 free credit (credits map 1:1 to rupees) covers ~2,000 runs. Cost is not
+  the constraint; retrieval depth is. `sarvam-105b` costs ~1.6× on output for
+  marginal gain on teaser-depth sources, so it is not the default.
+- **Restored + updated `requirements.txt`** — the file had been removed from the
+  working tree; recreated it and added `langchain-openai==1.3.5` (Sarvam's
+  transport) so a fresh clone installs a working Sarvam setup. Already present in
+  this machine's venv, so no local install was needed.
+- **Verified live:** one-article smoke test through both LangGraph nodes on
+  `sarvam-30b` — structured `ResearchNotes` via function-calling and a 2.5 KB
+  markdown brief, in ~13.5s (vs ~35-45s on Gemini). `GET /api/health` reports
+  `provider=sarvam, model=sarvam-30b`. Earlier dummy-key checks had already
+  confirmed import, wiring, graph compilation and structured-output binding.
+- **Unchanged:** `api.py`, `pipeline.py`, `schema.py`, `main.py`,
+  `static/index.html`. The service boundary meant the provider swap touched only
+  `engine.py` and configuration — the UI and API never learned of it.
 
 ### 2026-07-21 · Repository sanitisation
 - Renamed the engine package directory to `intel_engine/` and updated every path

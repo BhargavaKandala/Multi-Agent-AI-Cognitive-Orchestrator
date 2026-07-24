@@ -1,6 +1,5 @@
 import os
 
-from langchain_google_genai import ChatGoogleGenerativeAI
 from langgraph.graph import StateGraph, START, END
 from schema import EngineState, ResearchNotes
 from dotenv import load_dotenv
@@ -10,29 +9,57 @@ load_dotenv()
 # ---------------------------------------------------------------------------
 # Provider factory — the single seam where the cognitive layer's model is
 # chosen. Architectural Rule #4 (model-agnostic) is enforced here: swapping
-# Gemini for Sarvam, a fine-tuned checkpoint, or an on-prem open-weights model
+# Sarvam for Gemini, a fine-tuned checkpoint, or an on-prem open-weights model
 # is a config change, not a code change. The graph below never knows which
 # model it is talking to.
+#
+# Sarvam is served over an OpenAI-compatible endpoint, so it is driven through
+# LangChain's ChatOpenAI with a Sarvam base_url — no Sarvam-specific SDK, and
+# no new compiled dependency (openai/tiktoken are already vetted under SAC).
 # ---------------------------------------------------------------------------
 
-LLM_PROVIDER = os.getenv("LLM_PROVIDER", "gemini")
-LLM_MODEL = os.getenv("LLM_MODEL", "gemini-flash-latest")
+# Sensible default model per provider, used when LLM_MODEL is left unset.
+_DEFAULT_MODELS = {"sarvam": "sarvam-30b", "gemini": "gemini-flash-latest"}
+
+LLM_PROVIDER = os.getenv("LLM_PROVIDER", "sarvam")
+LLM_MODEL = os.getenv("LLM_MODEL") or _DEFAULT_MODELS.get(LLM_PROVIDER, "")
 LLM_TEMPERATURE = float(os.getenv("LLM_TEMPERATURE", "0.2"))
+
+# Sarvam's sovereign inference endpoint (OpenAI wire-compatible).
+SARVAM_BASE_URL = os.getenv("SARVAM_BASE_URL", "https://api.sarvam.ai/v1")
 
 
 def get_llm():
     """Return a chat model for the configured provider."""
+    if LLM_PROVIDER == "sarvam":
+        from langchain_openai import ChatOpenAI
+
+        api_key = os.getenv("SARVAM_API_KEY")
+        if not api_key:
+            raise ValueError(
+                "SARVAM_API_KEY is not set. Add it to the project .env "
+                "(get one at https://dashboard.sarvam.ai)."
+            )
+        return ChatOpenAI(
+            model=LLM_MODEL,
+            temperature=LLM_TEMPERATURE,
+            api_key=api_key,
+            base_url=SARVAM_BASE_URL,
+        )
+
     if LLM_PROVIDER == "gemini":
+        # Kept as a fallback provider / demo parachute.
+        from langchain_google_genai import ChatGoogleGenerativeAI
+
         return ChatGoogleGenerativeAI(model=LLM_MODEL, temperature=LLM_TEMPERATURE)
-    # NEXT: "sarvam" slots in here — same interface, no downstream changes.
+
     raise ValueError(
-        f"Unsupported LLM_PROVIDER {LLM_PROVIDER!r}. Set it in the project .env"
+        f"Unsupported LLM_PROVIDER {LLM_PROVIDER!r}. Set it in the project .env "
+        "to 'sarvam' or 'gemini'."
     )
 
 
 llm = get_llm()
-
-#SarvamLLM can be used instead
 
 def _as_text(content):
     """Normalize an LLM message's content to a plain string.
@@ -56,8 +83,13 @@ def _as_text(content):
 def research_node(state: EngineState) -> dict:
     article = state["article"]
     
-    # Force the LLM to output according to the strict ResearchNotes structure
-    structured_llm = llm.with_structured_output(ResearchNotes)
+    # Force the LLM to output according to the strict ResearchNotes structure.
+    # method="function_calling" (tool calling) is the most portable structured-
+    # output path across providers — it works identically on Sarvam's
+    # OpenAI-compatible endpoint and on Gemini, so switching providers needs no
+    # change here. (If a provider ever needs native JSON-schema mode instead,
+    # that is the only line to revisit.)
+    structured_llm = llm.with_structured_output(ResearchNotes, method="function_calling")
     
     prompt = f"""
     You are an elite AI Educational Researcher. Do not summarize the following article. Instead, read deep between the lines to uncover context, implicit impacts, and underlying trends.

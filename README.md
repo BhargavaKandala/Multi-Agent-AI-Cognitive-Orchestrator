@@ -111,10 +111,18 @@ pip install -r ../requirements.txt
 
 Copy `.env.example` to `.env` in the **root** directory and fill in your keys:
 
-| Key | Source |
-|-----|--------|
-| `NEWS_API_KEY` | https://newsapi.org |
-| `GOOGLE_API_KEY` | https://aistudio.google.com/apikey |
+| Key | Source | Required |
+|-----|--------|----------|
+| `NEWS_API_KEY` | https://newsapi.org | Always |
+| `SARVAM_API_KEY` | https://dashboard.sarvam.ai | When `LLM_PROVIDER=sarvam` (default) |
+| `GOOGLE_API_KEY` | https://aistudio.google.com/apikey | Only when `LLM_PROVIDER=gemini` (fallback) |
+
+The cognitive provider is selected entirely in `.env` — no code change:
+
+| `LLM_PROVIDER` | `LLM_MODEL` | Notes |
+|----------------|-------------|-------|
+| `sarvam` (default) | `sarvam-30b` | Sovereign, OpenAI-compatible. `sarvam-105b` available for deeper reasoning at ~1.6× output cost. |
+| `gemini` | `gemini-flash-latest` | Fallback / demo parachute. |
 
 ---
 
