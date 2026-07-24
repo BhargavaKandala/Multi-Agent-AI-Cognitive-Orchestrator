@@ -1,42 +1,160 @@
+"""Deterministic data layer — Steps 1 & 2 (retrieval + preprocessing).
+
+This layer is intentionally dumb: it takes concrete search strings (produced by
+the cognitive query planner) and fetches fresh news. It never reasons about the
+user's prose — that job belongs to the cognitive layer. Keeping this boundary
+strict is the project's core design thesis.
+
+Two sources, merged and deduplicated:
+  * Google News RSS  — free, no API key, near-real-time, matches any query.
+    This is the primary source and the fix for "NewsAPI is too stale".
+  * NewsAPI /everything — secondary; used only when NEWS_API_KEY is set.
+
+RSS is parsed with the standard library (xml.etree), so no new dependency and
+nothing new for Smart App Control to block.
+"""
+
 import os
+import re
+import urllib.parse
+import xml.etree.ElementTree as ET
+
 import requests
 from dotenv import load_dotenv
+
 from schema import ProcessedArticle
 
 load_dotenv()
 
+_TAG_RE = re.compile(r"<[^>]+>")
+_WS_RE = re.compile(r"\s+")
+# Regional defaults for Google News. These tune *relevance ranking*, not the
+# topic — the topic always comes from the query. Override via env if needed.
+_GN_HL = os.getenv("GNEWS_HL", "en-IN")
+_GN_GL = os.getenv("GNEWS_GL", "IN")
+_GN_CEID = os.getenv("GNEWS_CEID", "IN:en")
+
+
+def _strip_html(text: str) -> str:
+    """Reduce an HTML snippet to clean text."""
+    return _WS_RE.sub(" ", _TAG_RE.sub(" ", text or "")).strip()
+
+
+def _normalize_title(title: str) -> str:
+    """Loose key for cross-source deduplication."""
+    return _WS_RE.sub(" ", (title or "").lower()).strip()
+
+
 class DataPipeline:
     def __init__(self):
         self.api_key = os.getenv("NEWS_API_KEY")
-        self.seen_urls = set()
-#Input from user --> updatable
-    def fetch_educational_news(self, query="education policy India", page_size=5):
-        url = f"https://newsapi.org/v2/everything?q={query}&pageSize={page_size}&apiKey={self.api_key}"
-        response = requests.get(url)
-        if response.status_code != 200:
-            print("Failed to fetch news data.")
-            return []
-        
-        articles = response.json().get("articles", [])
-        processed_articles = []
+        self.seen_urls: set[str] = set()
+        self.seen_titles: set[str] = set()
 
-        for art in articles:
-            art_url = art.get("url")
-            # Step 2: Basic Deduplication
-            if art_url in self.seen_urls or not art.get("content"):
-                continue
-            
-            self.seen_urls.add(art_url)
-            
-            # Step 2: Text Cleaning / Basic Structuring
-            clean_content = art.get("content").split("[+")[0] # Strip trailing API snippet counters
-            
-            processed_articles.append(ProcessedArticle(
-                title=art.get("title", "No Title"),
-                source=art.get("source", {}).get("name", "Unknown Source"),
-                url=art_url,
-                published_at=art.get("publishedAt", ""),
-                content=clean_content
+    # -- Public entry point --------------------------------------------------
+
+    def fetch_news(self, queries, page_size=5):
+        """Fetch fresh, deduplicated articles for a list of concrete queries.
+
+        Queries come from the cognitive planner. Google News is queried first
+        (fresher), NewsAPI second. Collection stops at `page_size` unique items.
+        """
+        if isinstance(queries, str):
+            queries = [queries]
+
+        collected: list[ProcessedArticle] = []
+        for query in queries:
+            candidates = self._fetch_google_news(query, page_size)
+            candidates += self._fetch_newsapi(query, page_size)
+            for art in candidates:
+                if not art.url or art.url in self.seen_urls:
+                    continue
+                title_key = _normalize_title(art.title)
+                if title_key in self.seen_titles:
+                    continue
+                self.seen_urls.add(art.url)
+                self.seen_titles.add(title_key)
+                collected.append(art)
+                if len(collected) >= page_size:
+                    return collected
+        return collected
+
+    # -- Sources -------------------------------------------------------------
+
+    def _fetch_google_news(self, query: str, limit: int) -> list[ProcessedArticle]:
+        """Primary source: Google News RSS search. No API key, near-real-time."""
+        url = "https://news.google.com/rss/search?" + urllib.parse.urlencode(
+            {"q": query, "hl": _GN_HL, "gl": _GN_GL, "ceid": _GN_CEID}
+        )
+        try:
+            resp = requests.get(
+                url, timeout=15, headers={"User-Agent": "Mozilla/5.0"}
+            )
+        except requests.RequestException:
+            return []
+        if resp.status_code != 200:
+            return []
+
+        try:
+            root = ET.fromstring(resp.content)
+        except ET.ParseError:
+            return []
+
+        out: list[ProcessedArticle] = []
+        for item in root.iter("item"):
+            title = (item.findtext("title") or "No Title").strip()
+            link = (item.findtext("link") or "").strip()
+            pub = (item.findtext("pubDate") or "").strip()
+            snippet = _strip_html(item.findtext("description"))
+            source_el = item.find("source")
+            source = (source_el.text if source_el is not None else "Google News") or "Google News"
+            # RSS search snippets are thin; fall back to the headline so the
+            # cognitive layer always has at least the topic to reason over.
+            out.append(ProcessedArticle(
+                title=title,
+                source=source.strip(),
+                url=link,
+                published_at=pub,
+                content=snippet or title,
             ))
-            
-        return processed_articles
+            if len(out) >= limit:
+                break
+        return out
+
+    def _fetch_newsapi(self, query: str, limit: int) -> list[ProcessedArticle]:
+        """Secondary source: NewsAPI /everything. Skipped if no key is set."""
+        if not self.api_key:
+            return []
+        try:
+            resp = requests.get(
+                "https://newsapi.org/v2/everything",
+                params={
+                    "q": query,
+                    "pageSize": limit,
+                    "sortBy": "publishedAt",   # freshest first
+                    "language": "en",
+                    "apiKey": self.api_key,
+                },
+                timeout=15,
+            )
+        except requests.RequestException:
+            return []
+        if resp.status_code != 200:
+            return []
+
+        out: list[ProcessedArticle] = []
+        for art in resp.json().get("articles", []):
+            # Do NOT drop items with null content — that silently killed
+            # breaking-news results. Fall back to description, then title.
+            raw = art.get("content") or art.get("description") or art.get("title") or ""
+            content = raw.split("[+")[0].strip()  # strip trailing "[+123 chars]"
+            out.append(ProcessedArticle(
+                title=art.get("title") or "No Title",
+                source=(art.get("source") or {}).get("name", "Unknown Source"),
+                url=art.get("url") or "",
+                published_at=art.get("publishedAt", ""),
+                content=content,
+            ))
+            if len(out) >= limit:
+                break
+        return out

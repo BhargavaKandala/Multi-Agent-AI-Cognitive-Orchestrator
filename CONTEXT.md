@@ -53,13 +53,52 @@ Future work attaches at these three seams and nowhere else.
   enters and every brief leaves through these two functions. Content
   classification, PII screening and refusal policy attach here without touching
   the engine or the UI.
-- Retrieval quality (v0.2 backlog, not yet implemented): NewsAPI returns only
-  ~200 characters of article body, so the cognitive layer currently reasons over
-  a teaser. Full-text scraping and a deterministic relevance gate belong in
-  `pipeline.py`, on the deterministic side of the boundary.
+- Query understanding: `plan_search()` in `query_planner.py` (Step 0, cognitive).
+  Turns a natural-language request into a concrete `SearchPlan` (optimized search
+  terms + intent + forecast flag) before any retrieval. New sources plug into
+  `pipeline.py` and automatically receive these generic queries.
+- Retrieval quality: as of v0.4, retrieval is query-driven and multi-source
+  (Google News RSS primary + NewsAPI secondary), so freshness and relevance are
+  handled. The remaining gap is *depth* — both sources return headlines + short
+  snippets, not full bodies. Full-text scraping and a deterministic relevance
+  gate remain the next `pipeline.py` upgrade, on the deterministic side.
 
 ## 7. Change Log
 Every structural edit is recorded here. Newest first.
+
+### v0.4 — 2026-07-24 · Query-driven cognitive retrieval
+- **Problem.** A natural-language request (`CJP protest in India and next steps
+  of protestors and government`) was shoved verbatim into NewsAPI keyword search
+  and matched almost nothing: prose used as keywords, a forecast treated as a
+  lookup, a stale/shallow source, and prompts hardcoded to "education".
+- **Added `intel_engine/query_planner.py`** (Step 0, cognitive) — `plan_search()`
+  turns a request into a `SearchPlan` (optimized queries + intent + `is_forecast`)
+  via the LLM, with graceful fallback to the raw prompt.
+- **Rewrote `intel_engine/pipeline.py`** — de-hardcoded (`fetch_educational_news`
+  → `fetch_news(queries)`). Added **Google News RSS** as the primary, key-free,
+  near-real-time source (parsed with stdlib `xml.etree` — **no new dependency**);
+  NewsAPI is now secondary and optional. Fixed the URL-encoding bug (`params=`),
+  added freshness sort, and stopped dropping null-content items (fall back to
+  snippet/title). Cross-source dedup by URL and normalized title.
+- **Modified `intel_engine/engine.py`** — node prompts are now domain-agnostic
+  and anchored to `user_query`; the analysis node answers forecast requests and
+  is instructed not to fabricate dates/letterheads.
+- **Modified `intel_engine/schema.py`** — added `SearchPlan`; added `user_query`
+  to `EngineState`.
+- **Modified `intel_engine/api.py`** — orchestrates plan → retrieve → cognize;
+  publishes the `SearchPlan` so the console shows the engine's understanding;
+  dropped the "education" default; `MAX_QUERY_CHARS` 200 → 300; version 0.2 → 0.4.
+- **Modified `intel_engine/static/index.html`** — shows the understood
+  intent + search terms before results; default query is now the CJP example
+  that previously failed; per-source timing note corrected to ~10–15s.
+- **Modified `intel_engine/main.py`** — takes the query as a CLI argument; runs
+  the same Step-0 planning; no hardcoded topic.
+- **Added `architecture.md`** — bottom-up architecture, block diagram (mermaid +
+  ASCII), working pipeline, failure→fix table, seams, limitations, roadmap.
+- **Verified live** on the CJP query: planner flagged `is_forecast=true` and
+  distilled the sentence into concrete queries; retrieval returned same-day BBC /
+  The Hindu / Reuters articles; per-source cognition ~12s; `/api/run` publishes
+  the plan.
 
 ### v0.3 — 2026-07-24 · Sarvam provider integration
 - **Modified `intel_engine/engine.py`** — `get_llm()` now returns the active

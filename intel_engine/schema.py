@@ -1,7 +1,38 @@
 from pydantic import BaseModel, Field
 from typing import List, Optional, TypedDict
 
-# 1. Processed Article Data Object
+# ---------------------------------------------------------------------------
+# Shared data contracts. Every layer speaks in these types, so the boundary
+# between the deterministic pipeline and the cognitive engine stays explicit.
+# ---------------------------------------------------------------------------
+
+
+# 0. Search Plan — output of the cognitive query-understanding step.
+# The engine reads a natural-language request (e.g. "CJP protest in India and
+# next steps of protestors and government") and turns it into a concrete,
+# source-agnostic plan. This is what makes retrieval query-driven instead of
+# keyword-hardcoded.
+class SearchPlan(BaseModel):
+    search_queries: List[str] = Field(
+        description=(
+            "1-3 short, high-signal keyword queries a news search would "
+            "actually match — key entities and locations, no filler words "
+            "like 'and', 'next', 'steps'."
+        )
+    )
+    intent: str = Field(
+        description="One sentence restating what the user actually wants to learn."
+    )
+    is_forecast: bool = Field(
+        description=(
+            "True when the user wants likely next steps / future implications, "
+            "not only what has already happened."
+        )
+    )
+    topic: str = Field(description="A short 2-4 word label for display.")
+
+
+# 1. Processed Article — a cleaned, deduplicated source item.
 class ProcessedArticle(BaseModel):
     title: str
     source: str
@@ -9,15 +40,23 @@ class ProcessedArticle(BaseModel):
     published_at: str
     content: str
 
-# 2. Research Output Schema
-class ResearchNotes(BaseModel):
-    identified_trends: List[str] = Field(description="Key educational trends mentioned or implied.")
-    involved_institutions: List[str] = Field(description="Recurring or key institutions/organizations mentioned.")
-    policy_implications: Optional[str] = Field(description="Any direct or underlying policy changes or impacts.")
-    hidden_relationships: List[str] = Field(description="Connections to broader events or recurring educational themes.")
 
-# 3. LangGraph Shared State Schema
+# 2. Research Output Schema — the structured notes the research node must emit.
+# Field names are domain-agnostic on purpose: the engine is not tied to any one
+# subject (education, defence, policy…); it adapts to whatever was asked.
+class ResearchNotes(BaseModel):
+    identified_trends: List[str] = Field(description="Key trends mentioned or implied by the source.")
+    involved_institutions: List[str] = Field(description="Recurring or key institutions, organisations or actors.")
+    policy_implications: Optional[str] = Field(description="Any direct or underlying policy changes or impacts.")
+    hidden_relationships: List[str] = Field(description="Connections to broader events or recurring themes not stated outright.")
+
+
+# 3. LangGraph Shared State — carried through the cognitive graph.
+# `user_query` keeps the original request in scope so every node stays on the
+# actual topic and can honour a forecast request, rather than analysing in a
+# vacuum.
 class EngineState(TypedDict):
+    user_query: str
     article: ProcessedArticle
     research_notes: Optional[ResearchNotes]
     final_analysis: Optional[str]

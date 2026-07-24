@@ -55,6 +55,15 @@
   .status.done{border-left-color:var(--green)}
   .status.error{border-left-color:var(--red);color:var(--red)}
   .meta{color:var(--dim);font-size:12px;margin-top:5px}
+
+  .planbox{border:1px solid var(--line);border-left:3px solid var(--cyan);
+    border-radius:8px;background:var(--panel-2);padding:13px 17px;margin-bottom:20px;
+    animation:in .35s ease}
+  .planrow{font-family:var(--mono);font-size:12.5px;margin:5px 0;color:var(--muted)}
+  .plabel{display:inline-block;min-width:96px;vertical-align:top;color:var(--dim);
+    text-transform:uppercase;letter-spacing:.08em;font-size:10.5px}
+  .chip{display:inline-block;background:var(--bg);border:1px solid var(--line);
+    border-radius:999px;padding:2px 10px;margin:2px 4px 2px 0;color:var(--cyan);font-size:12px}
   .spin{display:inline-block;animation:sp 1s steps(8) infinite;margin-right:9px;color:var(--cyan)}
   @keyframes sp{to{transform:rotate(360deg)}}
 
@@ -100,15 +109,15 @@
       <span class="badge"><span class="dot" id="dot"></span><span id="prov">connecting…</span></span>
       <span class="badge">Steps 1&ndash;2 &middot; <b>Deterministic Pipeline</b></span>
       <span class="badge">Steps 3&ndash;4 &middot; <b>LangGraph Cognition</b></span>
-      <span class="badge">v<b>0.2</b></span>
+      <span class="badge">v<b>0.4</b></span>
     </div>
   </header>
 
   <div class="controls">
     <div class="field">
       <label for="q">Research Directive</label>
-      <input id="q" value="education policy AI India" maxlength="200"
-             placeholder="Topic for autonomous investigation">
+      <input id="q" value="CJP protest in India and the next steps of protestors and government" maxlength="300"
+             placeholder="Ask in plain language — the engine works out what to search">
     </div>
     <div>
       <label for="n">Sources</label>
@@ -121,6 +130,7 @@
   </div>
 
   <div class="status" id="status"></div>
+  <div id="plan"></div>
   <div id="out"></div>
 
   <footer>
@@ -204,6 +214,18 @@ function poll(runId){
     try { run = await (await fetch("/api/run/" + runId)).json(); }
     catch { return; }                       // transient; next tick retries
 
+    if (run.plan && !$("plan").dataset.filled){
+      const p = run.plan;
+      $("plan").innerHTML = '<div class="planbox">'
+        + '<div class="planrow"><span class="plabel">Understood</span>' + esc(p.intent) + "</div>"
+        + '<div class="planrow"><span class="plabel">Searching</span>'
+        + (p.queries || []).map(q => '<span class="chip">' + esc(q) + "</span>").join(" ") + "</div>"
+        + (p.is_forecast ? '<div class="planrow"><span class="plabel">Mode</span>'
+                          + '<span class="chip">forecast · next steps</span></div>' : "")
+        + "</div>";
+      $("plan").dataset.filled = "1";
+    }
+
     while (rendered < run.articles.length){
       $("out").appendChild(card(run.articles[rendered++]));
     }
@@ -212,7 +234,7 @@ function poll(runId){
     if (run.status === "running"){
       st.className = "status show";
       st.innerHTML = '<span class="spin">◐</span>' + esc(run.stage)
-        + '<div class="meta">Deep analysis runs about 40s per source — '
+        + '<div class="meta">Analysis runs about 10–15s per source — '
         + 'results appear as each one completes.</div>';
     } else if (run.status === "done"){
       st.className = "status show done";
@@ -231,6 +253,8 @@ function poll(runId){
 $("go").onclick = async () => {
   $("go").disabled = true;
   $("out").innerHTML = "";
+  $("plan").innerHTML = "";
+  delete $("plan").dataset.filled;
   const st = $("status");
   st.className = "status show";
   st.innerHTML = '<span class="spin">◐</span>Dispatching directive…';

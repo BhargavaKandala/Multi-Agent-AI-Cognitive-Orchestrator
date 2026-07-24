@@ -45,7 +45,8 @@ The system enforces a strict boundary between deterministic data handling and no
 
 | Step | Layer | What happens |
 |------|-------|--------------|
-| 1 · Retrieval | Deterministic | Autonomously fetch sector news via NewsAPI |
+| 0 · Query Understanding | Cognitive | Read the natural-language request into a `SearchPlan` — optimized search terms, intent, forecast flag |
+| 1 · Retrieval | Deterministic | Fetch fresh, query-driven news — Google News RSS (primary) + NewsAPI (secondary) |
 | 2 · Preprocessing | Deterministic | Deduplicate, extract metadata, clean into `ProcessedArticle` |
 | 3 · Intelligent Research | Cognitive | Read between the lines into structured `ResearchNotes` |
 | 4 · Analysis | Cognitive | Synthesise what happened, why it matters, what follows |
@@ -63,13 +64,15 @@ MapReduce applies static functions to data chunks in parallel — deterministic 
 .
 ├── .claude/                  # Local workspace settings
 ├── intel_engine/        # Core Intelligence Engine
+│   ├── query_planner.py      # Cognitive query understanding (Step 0)
+│   ├── pipeline.py           # Deterministic, query-driven retrieval (Steps 1-2)
 │   ├── engine.py             # LangGraph cognitive engine (Steps 3-4)
-│   ├── pipeline.py           # Deterministic retrieval & cleaning (Steps 1-2)
 │   ├── schema.py             # Pydantic models and shared graph state
 │   ├── api.py                # FastAPI service layer + guardrail chokepoint
 │   ├── main.py               # CLI entry point (demo fallback)
 │   ├── run_demo.ps1          # One-command launcher
 │   └── static/index.html     # Zero-dependency web console
+├── architecture.md           # Bottom-up architecture + block diagram
 ├── .env                      # Environment variables (ignored in Git)
 ├── .env.example              # Template — copy to .env
 ├── .gitignore                # Git exclusion rules
@@ -187,8 +190,8 @@ Because the cognitive layer is model-agnostic, switching to a different provider
 
 Recorded honestly, with the intended fix.
 
-- **Shallow sources.** NewsAPI's free tier returns roughly 200 characters of article body, so the cognitive layer currently reasons over a teaser rather than a full article. Full-text retrieval is the highest-value next change.
-- **No relevance gate.** Retrieval is keyword-based, so off-topic articles occasionally reach the cognitive layer and consume inference time. A deterministic similarity filter belongs in `pipeline.py`, before Step 3.
+- **Source depth.** Google News RSS and NewsAPI return headlines and short snippets, not full article bodies, so the cognitive layer reasons over a teaser. Freshness and query-relevance are handled (v0.4); full-text retrieval is the next depth upgrade.
+- **No true social feeds yet.** "Immediate" today means fresh news, not X/Reddit chatter. The multi-source retriever is built so a social adapter is a drop-in addition in `pipeline.py`.
 - **No verification layer.** Analysis is grounded in the retrieved source, but claims are not independently fact-checked. A Verifier node is the planned addition, and the graph is structured to accept one.
 - **In-memory run store.** Runs are held in a process-local dictionary and do not survive a restart.
 

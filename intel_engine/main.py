@@ -5,6 +5,7 @@ from datetime import datetime
 
 from pipeline import DataPipeline
 from engine import research_engine
+from query_planner import plan_search
 
 # ----------------------------------------------------------------------------
 # Terminal presentation layer (pure standard library — no external deps).
@@ -122,10 +123,20 @@ def main():
     rule("═", C.BLUE)
     print()
 
+    # Query comes from the command line; a neutral example is used only when
+    # none is given. Nothing about the topic is hardcoded.
+    query = " ".join(sys.argv[1:]).strip() or "latest India semiconductor policy developments"
+
+    stage("STAGE 0 · QUERY UNDERSTANDING", f'"{query}"', C.BLUE)
+    plan = plan_search(query)
+    kv("Understood as", plan.intent)
+    kv("Searching", " · ".join(plan.search_queries))
+    print()
+
     pipeline = DataPipeline()
 
     t0 = time.perf_counter()
-    articles = pipeline.fetch_educational_news(query="education policy AI India", page_size=3)
+    articles = pipeline.fetch_news(plan.search_queries, page_size=3)
     fetch_ms = (time.perf_counter() - t0) * 1000
 
     if not articles:
@@ -147,6 +158,7 @@ def main():
         print()
 
         initial_state = {
+            "user_query": query,
             "article": article,
             "research_notes": None,
             "final_analysis": None,

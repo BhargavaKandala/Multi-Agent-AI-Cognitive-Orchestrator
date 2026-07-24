@@ -23,6 +23,7 @@ from pydantic import BaseModel, Field
 
 from pipeline import DataPipeline
 from engine import research_engine, LLM_PROVIDER, LLM_MODEL
+from query_planner import plan_search
 
 STATIC_DIR = Path(__file__).parent / "static"
 
@@ -33,7 +34,7 @@ app = FastAPI(
         "Deterministic data pipeline (Steps 1-2) feeding a LangGraph "
         "cognitive engine (Steps 3-4)."
     ),
-    version="0.2",
+    version="0.4",
 )
 
 # In-memory run registry. A prototype-appropriate store: single process, no
@@ -51,7 +52,7 @@ _LOCK = threading.Lock()
 # functions without touching the engine or the UI.
 # ---------------------------------------------------------------------------
 
-MAX_QUERY_CHARS = 200
+MAX_QUERY_CHARS = 300
 
 
 def screen_input(query: str) -> str:
@@ -78,8 +79,12 @@ def screen_output(analysis: str) -> str:
 
 class RunRequest(BaseModel):
     query: str = Field(
-        default="education policy AI India",
-        description="Topic the engine should autonomously investigate.",
+        default="latest India semiconductor policy developments",
+        description=(
+            "Natural-language request the engine should investigate. Free-form — "
+            "the engine understands intent, e.g. 'CJP protest in India and the "
+            "likely next steps of protestors and government'."
+        ),
     )
     count: int = Field(
         default=3, ge=1, le=5,
@@ -100,14 +105,29 @@ def _execute(run_id: str, query: str, count: int):
     """Run the full 4-step workflow, publishing results as they land."""
     started = time.perf_counter()
 
-    # Steps 1 & 2 — deterministic retrieval and preprocessing.
-    # A fresh pipeline per run so its dedup memory does not suppress results
-    # on a repeated query.
-    _publish(run_id, stage="Retrieving and preprocessing sources")
+    # Step 0 — cognitive query understanding. Turn the natural-language request
+    # into concrete search terms before any retrieval happens.
+    _publish(run_id, stage="Understanding the request")
+    try:
+        plan = plan_search(query)
+    except Exception as exc:
+        _publish(run_id, status="error", stage="Query understanding failed",
+                 error=f"{type(exc).__name__}: {exc}")
+        return
+    _publish(run_id, plan={
+        "topic": plan.topic,
+        "intent": plan.intent,
+        "queries": plan.search_queries,
+        "is_forecast": plan.is_forecast,
+    }, stage="Searching: " + " · ".join(plan.search_queries))
+
+    # Steps 1 & 2 — deterministic retrieval and preprocessing, driven by the
+    # plan's concrete queries. A fresh pipeline per run so its dedup memory does
+    # not suppress results on a repeated query.
     try:
         pipeline = DataPipeline()
         t0 = time.perf_counter()
-        articles = pipeline.fetch_educational_news(query=query, page_size=count)
+        articles = pipeline.fetch_news(plan.search_queries, page_size=count)
         fetch_ms = (time.perf_counter() - t0) * 1000
     except Exception as exc:
         _publish(run_id, status="error", stage="Retrieval failed",
@@ -141,6 +161,7 @@ def _execute(run_id: str, query: str, count: int):
         t1 = time.perf_counter()
         try:
             output = research_engine.invoke({
+                "user_query": query,
                 "article": article,
                 "research_notes": None,
                 "final_analysis": None,
@@ -192,6 +213,7 @@ def start_run(request: RunRequest):
             "query": query,
             "status": "running",
             "stage": "Initialising cognitive engine",
+            "plan": None,
             "total": None,
             "fetch_ms": None,
             "elapsed": None,

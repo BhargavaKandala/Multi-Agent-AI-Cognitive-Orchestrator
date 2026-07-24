@@ -47,11 +47,11 @@ def get_llm():
             base_url=SARVAM_BASE_URL,
         )
 
-    if LLM_PROVIDER == "gemini":
-        # Kept as a fallback provider / demo parachute.
-        from langchain_google_genai import ChatGoogleGenerativeAI
+    # if LLM_PROVIDER == "gemini":
+    #     # Kept as a fallback provider / demo parachute.
+    #     from langchain_google_genai import ChatGoogleGenerativeAI
 
-        return ChatGoogleGenerativeAI(model=LLM_MODEL, temperature=LLM_TEMPERATURE)
+    #     return ChatGoogleGenerativeAI(model=LLM_MODEL, temperature=LLM_TEMPERATURE)
 
     raise ValueError(
         f"Unsupported LLM_PROVIDER {LLM_PROVIDER!r}. Set it in the project .env "
@@ -82,7 +82,8 @@ def _as_text(content):
 # Node 1: Step 3 — Intelligent Research
 def research_node(state: EngineState) -> dict:
     article = state["article"]
-    
+    user_query = state.get("user_query", "")
+
     # Force the LLM to output according to the strict ResearchNotes structure.
     # method="function_calling" (tool calling) is the most portable structured-
     # output path across providers — it works identically on Sarvam's
@@ -90,15 +91,22 @@ def research_node(state: EngineState) -> dict:
     # change here. (If a provider ever needs native JSON-schema mode instead,
     # that is the only line to revisit.)
     structured_llm = llm.with_structured_output(ResearchNotes, method="function_calling")
-    
+
+    # Domain-agnostic prompt. The engine adapts to whatever the user asked —
+    # nothing here is hardcoded to any subject. The user's request is passed in
+    # so the research stays anchored to what they actually want to learn.
     prompt = f"""
-    You are an elite AI Educational Researcher. Do not summarize the following article. Instead, read deep between the lines to uncover context, implicit impacts, and underlying trends.
-    
+    You are an elite intelligence researcher. Do not summarize the article.
+    Read between the lines to uncover context, implicit impacts, and underlying
+    trends that bear on the user's request.
+
+    User's request: "{user_query}"
+
     Article Title: {article.title}
     Source: {article.source}
     Content: {article.content}
     """
-    
+
     notes = structured_llm.invoke(prompt)
     return {"research_notes": notes}
 
@@ -106,30 +114,37 @@ def research_node(state: EngineState) -> dict:
 def analysis_node(state: EngineState) -> dict:
     article = state["article"]
     notes = state["research_notes"]
-    
-#Analysis can be open,,,
-    
+    user_query = state.get("user_query", "")
+
+    # The brief must answer the user's actual question — including forward-looking
+    # "what happens next" requests — rather than a fixed template topic.
     prompt = f"""
-    You are a Senior Strategic AI Analyst. Synthesize the provided raw news and the deep research notes to generate a high-level actionable intelligence brief.
-    
-    Focus explicitly on explaining:
+    You are a senior strategic analyst. Synthesize the raw news and the research
+    notes into a focused intelligence brief that directly addresses the request.
+
+    User's request: "{user_query}"
+
+    Cover explicitly:
     1. What actually happened
-    2. Why it matters critically
-    3. Future strategic implications and recurring patterns
-    
+    2. Why it matters
+    3. Likely next steps and future strategic implications
+    4. Recurring patterns or hidden connections worth watching
+
     Raw Data:
     Title: {article.title}
     Content: {article.content}
-    
+
     Research Insights:
     Trends: {notes.identified_trends}
     Institutions: {notes.involved_institutions}
     Policy Context: {notes.policy_implications}
     Hidden Links: {notes.hidden_relationships}
-    
-    Format the output cleanly in Markdown with bold headers.
+
+    Format the output cleanly in Markdown with bold headers. Do NOT fabricate
+    dates, recipients, memo letterheads, or any specifics not grounded in the
+    provided content — rely only on what the sources actually say.
     """
-    
+
     response = llm.invoke(prompt)
     return {"final_analysis": _as_text(response.content)}
 
