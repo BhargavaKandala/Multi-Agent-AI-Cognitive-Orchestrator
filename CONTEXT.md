@@ -68,6 +68,16 @@ Future work attaches at these three seams and nowhere else.
 ## 7. Change Log
 Every structural edit is recorded here. Newest first.
 
+### 2026-07-25 · UI file split + walkthrough doc
+- **Split `static/index.html`** into three files — `index.html` (structure),
+  `styles.css` (presentation), `app.js` (behaviour). `api.py` now mounts
+  `StaticFiles` at `/static` to serve the CSS/JS; `index.html` links them.
+  Verified: `/`, `/static/styles.css`, `/static/app.js` all serve 200 with
+  correct content types. No behaviour change.
+- **Added `tellhim.md`** — a plain-language walkthrough for explaining the whole
+  architecture (what each file does, who calls whom, follow-one-request, diagram,
+  the 30b future plan). Simpler companion to `architecture.md`.
+
 ### 2026-07-25 · Local-model & fine-tuning plan (docs only)
 - **Added `local_model.md`** — grounded plan for running/fine-tuning the
   open-weights `sarvam-30b` locally. Records the hardware reality (dev machine:

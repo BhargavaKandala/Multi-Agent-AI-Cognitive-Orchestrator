@@ -19,6 +19,7 @@ from pathlib import Path
 
 from fastapi import FastAPI, HTTPException
 from fastapi.responses import FileResponse
+from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field
 
 from pipeline import DataPipeline
@@ -36,6 +37,10 @@ app = FastAPI(
     ),
     version="0.4",
 )
+
+# Serve the split-out console assets (styles.css, app.js) referenced by
+# index.html. index.html itself is served at "/" by the console() route below.
+app.mount("/static", StaticFiles(directory=STATIC_DIR), name="static")
 
 # In-memory run registry. A prototype-appropriate store: single process, no
 # persistence. Swapping in Redis/SQLite later touches only this dict.

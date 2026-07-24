@@ -71,8 +71,13 @@ MapReduce applies static functions to data chunks in parallel — deterministic 
 │   ├── api.py                # FastAPI service layer + guardrail chokepoint
 │   ├── main.py               # CLI entry point (demo fallback)
 │   ├── run_demo.ps1          # One-command launcher
-│   └── static/index.html     # Zero-dependency web console
+│   └── static/               # Zero-dependency web console
+│       ├── index.html        #   structure
+│       ├── styles.css        #   presentation
+│       └── app.js            #   behaviour (HTTP client)
 ├── architecture.md           # Bottom-up architecture + block diagram
+├── tellhim.md                # Plain-language walkthrough (for explaining it)
+├── local_model.md            # Local sarvam-30b + fine-tuning plan
 ├── .env                      # Environment variables (ignored in Git)
 ├── .env.example              # Template — copy to .env
 ├── .gitignore                # Git exclusion rules
