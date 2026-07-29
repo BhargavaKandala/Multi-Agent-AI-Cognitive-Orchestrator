@@ -76,7 +76,7 @@ MapReduce applies static functions to data chunks in parallel — deterministic 
 │       ├── styles.css        #   presentation
 │       └── app.js            #   behaviour (HTTP client)
 ├── architecture.md           # Bottom-up architecture + block diagram
-├── tellhim.md                # Plain-language walkthrough (for explaining it)
+├── explanation.md            # Plain-language walkthrough (input→output, file by file)
 ├── local_model.md            # Local sarvam-30b + fine-tuning plan
 ├── .env                      # Environment variables (ignored in Git)
 ├── .env.example              # Template — copy to .env

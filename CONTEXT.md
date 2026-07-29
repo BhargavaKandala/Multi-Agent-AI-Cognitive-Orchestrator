@@ -68,15 +68,27 @@ Future work attaches at these three seams and nowhere else.
 ## 7. Change Log
 Every structural edit is recorded here. Newest first.
 
+### 2026-07-29 · Complexity trim + renamed walkthrough
+- **Removed dead `_as_text()` from `engine.py`.** It only reshaped Gemini's
+  list-of-blocks content; the active Sarvam path returns a plain string, so
+  `analysis_node` now uses `response.content` directly.
+- **Simplified `main.py` error handling.** Dropped the stale Gemini-specific
+  hints (`gemini-flash-latest` quota, `GOOGLE_API_KEY`) — now a single
+  provider-agnostic message, correct under the Sarvam default.
+- **Renamed `tellhim.md` → `explanation.md`** (via `git mv`) and rewrote it
+  around a receives/does/passes-on hand-off table plus a "what to propose next"
+  section — the clearest single doc for explaining input→output file by file.
+
 ### 2026-07-25 · UI file split + walkthrough doc
 - **Split `static/index.html`** into three files — `index.html` (structure),
   `styles.css` (presentation), `app.js` (behaviour). `api.py` now mounts
   `StaticFiles` at `/static` to serve the CSS/JS; `index.html` links them.
   Verified: `/`, `/static/styles.css`, `/static/app.js` all serve 200 with
   correct content types. No behaviour change.
-- **Added `tellhim.md`** — a plain-language walkthrough for explaining the whole
-  architecture (what each file does, who calls whom, follow-one-request, diagram,
-  the 30b future plan). Simpler companion to `architecture.md`.
+- **Added the plain-language walkthrough** (later renamed `explanation.md`) — for
+  explaining the whole architecture (what each file does, who calls whom,
+  follow-one-request, diagram, the 30b future plan). Simpler companion to
+  `architecture.md`.
 
 ### 2026-07-25 · Local-model & fine-tuning plan (docs only)
 - **Added `local_model.md`** — grounded plan for running/fine-tuning the

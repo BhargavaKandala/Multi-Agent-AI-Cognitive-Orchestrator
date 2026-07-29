@@ -170,19 +170,9 @@ def main():
             output = research_engine.invoke(initial_state)
         except Exception as exc:
             elapsed = time.perf_counter() - t1
-            reason = str(exc)
-            hint = ""
-            if "RESOURCE_EXHAUSTED" in reason or "429" in reason or "quota" in reason.lower():
-                hint = ("Gemini quota exhausted for this model/key. Use a model with "
-                        "free-tier quota (e.g. gemini-flash-latest) or enable billing in "
-                        "Google AI Studio.")
-            elif ("API_KEY_INVALID" in reason or "PERMISSION_DENIED" in reason
-                  or "401" in reason or "403" in reason):
-                hint = "GOOGLE_API_KEY is invalid or lacks access — check it in the project .env"
             print(f"    {C.YELLOW}⚠ Cognitive engine unavailable for this article "
                   f"({elapsed:.1f}s).{C.RESET}")
-            if hint:
-                print(f"      {C.DIM}{hint}{C.RESET}")
+            print(f"      {C.DIM}{type(exc).__name__}: {str(exc)[:200]}{C.RESET}")
             print()
             continue
         elapsed = time.perf_counter() - t1

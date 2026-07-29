@@ -61,23 +61,6 @@ def get_llm():
 
 llm = get_llm()
 
-def _as_text(content):
-    """Normalize an LLM message's content to a plain string.
-
-    Newer Gemini models return content as a list of typed blocks
-    (e.g. [{'type': 'text', 'text': '...'}]) rather than a bare string.
-    """
-    if isinstance(content, str):
-        return content
-    if isinstance(content, list):
-        parts = []
-        for block in content:
-            if isinstance(block, str):
-                parts.append(block)
-            elif isinstance(block, dict):
-                parts.append(block.get("text", ""))
-        return "".join(parts)
-    return str(content)
 
 # Node 1: Step 3 — Intelligent Research
 def research_node(state: EngineState) -> dict:
@@ -146,7 +129,7 @@ def analysis_node(state: EngineState) -> dict:
     """
 
     response = llm.invoke(prompt)
-    return {"final_analysis": _as_text(response.content)}
+    return {"final_analysis": response.content}
 
 # Compiling the Graph
 workflow = StateGraph(EngineState)
