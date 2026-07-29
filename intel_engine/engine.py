@@ -90,6 +90,9 @@ def research_node(state: EngineState) -> dict:
     Content: {article.content}
     """
 
+    # This line is the actual call OUT to the Sarvam LLM over the internet. It
+    # sends the prompt and gets structured notes back (or None if the model
+    # didn't answer in the required format — the analysis stage handles that).
     notes = structured_llm.invoke(prompt)
     return {"research_notes": notes}
 
@@ -98,6 +101,19 @@ def analysis_node(state: EngineState) -> dict:
     article = state["article"]
     notes = state["research_notes"]
     user_query = state.get("user_query", "")
+
+    # research_node can hand back None when the model doesn't return a valid
+    # structured tool call for a given article. Degrade gracefully: the analyst
+    # can still write a brief from the raw source rather than crashing the run.
+    if notes is not None:
+        insights = (
+            f"Trends: {notes.identified_trends}\n"
+            f"    Institutions: {notes.involved_institutions}\n"
+            f"    Policy Context: {notes.policy_implications}\n"
+            f"    Hidden Links: {notes.hidden_relationships}"
+        )
+    else:
+        insights = "(No structured notes were extracted for this source — reason from the raw data below.)"
 
     # The brief must answer the user's actual question — including forward-looking
     # "what happens next" requests — rather than a fixed template topic.
@@ -118,29 +134,32 @@ def analysis_node(state: EngineState) -> dict:
     Content: {article.content}
 
     Research Insights:
-    Trends: {notes.identified_trends}
-    Institutions: {notes.involved_institutions}
-    Policy Context: {notes.policy_implications}
-    Hidden Links: {notes.hidden_relationships}
+    {insights}
 
     Format the output cleanly in Markdown with bold headers. Do NOT fabricate
     dates, recipients, memo letterheads, or any specifics not grounded in the
     provided content — rely only on what the sources actually say.
     """
 
+    # Second call OUT to the LLM: sends the prompt and gets back the finished,
+    # human-readable brief (Markdown text). response.content is that text.
     response = llm.invoke(prompt)
     return {"final_analysis": response.content}
 
-# Compiling the Graph
+# Wiring the two stages into a graph (this is the "LangGraph brain").
+# Think of it as a flowchart: START -> research -> analysis -> END.
 workflow = StateGraph(EngineState)
 
-# Add Nodes
+# The two stages (nodes) defined above.
 workflow.add_node("intelligent_research", research_node)
 workflow.add_node("insight_analysis", analysis_node)
 
-# Set Linear Flow (Can easily become cyclic later)
-workflow.add_edge(START, "intelligent_research")
-workflow.add_edge("intelligent_research", "insight_analysis")
-workflow.add_edge("insight_analysis", END)
+# The order they run in. It's a straight line today, but LangGraph is used
+# (instead of plain function calls) precisely so this can later loop back —
+# e.g. analysis asking research a follow-up — which is the path to a real agent.
+workflow.add_edge(START, "intelligent_research")           # start at research
+workflow.add_edge("intelligent_research", "insight_analysis")  # then analysis
+workflow.add_edge("insight_analysis", END)                 # then finish
 
+# `research_engine` is what api.py calls with .invoke() for each article.
 research_engine = workflow.compile()

@@ -4,6 +4,13 @@ from typing import List, Optional, TypedDict
 # ---------------------------------------------------------------------------
 # Shared data contracts. Every layer speaks in these types, so the boundary
 # between the deterministic pipeline and the cognitive engine stays explicit.
+#
+# In plain words: these are the "shapes" of the data as it is handed from one
+# file to the next. Each class below is one baton in the relay:
+#   SearchPlan       -> what query_planner.py hands to pipeline.py
+#   ProcessedArticle -> what pipeline.py hands to engine.py
+#   ResearchNotes    -> what engine.py's research stage hands to its analysis stage
+#   EngineState      -> the shared clipboard the LLM graph carries through
 # ---------------------------------------------------------------------------
 
 

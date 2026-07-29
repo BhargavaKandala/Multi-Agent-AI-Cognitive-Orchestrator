@@ -39,6 +39,9 @@ def plan_search(prompt: str) -> SearchPlan:
     """
     planner = llm.with_structured_output(SearchPlan, method="function_calling")
     try:
+        # Ask the LLM to read the question and return a clean plan (search terms,
+        # intent, is-it-a-forecast). This is the "understand" step, before any
+        # news is fetched.
         plan = planner.invoke(_PLANNER_PROMPT.format(prompt=prompt))
         # Guard against an empty query list from an over-eager model.
         if not plan.search_queries:

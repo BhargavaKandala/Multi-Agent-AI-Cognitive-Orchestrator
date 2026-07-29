@@ -63,19 +63,23 @@ class DataPipeline:
             queries = [queries]
 
         collected: list[ProcessedArticle] = []
+        # Try each search term in turn. For each, pull from Google News first
+        # (fresher) then NewsAPI, and keep only articles we haven't seen yet.
         for query in queries:
             candidates = self._fetch_google_news(query, page_size)
             candidates += self._fetch_newsapi(query, page_size)
             for art in candidates:
+                # Skip anything with no link or a link we've already taken.
                 if not art.url or art.url in self.seen_urls:
                     continue
+                # Skip near-duplicate headlines from a different source/URL.
                 title_key = _normalize_title(art.title)
                 if title_key in self.seen_titles:
                     continue
                 self.seen_urls.add(art.url)
                 self.seen_titles.add(title_key)
                 collected.append(art)
-                if len(collected) >= page_size:
+                if len(collected) >= page_size:   # got enough — stop early
                     return collected
         return collected
 

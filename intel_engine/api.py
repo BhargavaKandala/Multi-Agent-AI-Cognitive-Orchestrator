@@ -107,7 +107,15 @@ def _publish(run_id: str, **fields):
 
 
 def _execute(run_id: str, query: str, count: int):
-    """Run the full 4-step workflow, publishing results as they land."""
+    """Run the full workflow in the background, saving results as they land.
+
+    This is the conductor. It calls the other files in order:
+      Step 0  query_planner.plan_search(query)      -> understand the question
+      Steps 1-2  pipeline.fetch_news(search terms)  -> fetch + clean fresh news
+      Steps 3-4  research_engine.invoke(article)    -> the LLM writes each brief
+    After each source finishes it is stored in RUNS[run_id], which is exactly
+    what the page's poll() loop reads back.
+    """
     started = time.perf_counter()
 
     # Step 0 — cognitive query understanding. Turn the natural-language request
@@ -165,11 +173,14 @@ def _execute(run_id: str, query: str, count: int):
 
         t1 = time.perf_counter()
         try:
+            # THIS CALL IS WHERE THE LLM ACTUALLY RUNS. research_engine lives in
+            # engine.py; .invoke() runs the two LLM stages (research → analysis)
+            # for this one article and returns the notes + the finished brief.
             output = research_engine.invoke({
-                "user_query": query,
-                "article": article,
-                "research_notes": None,
-                "final_analysis": None,
+                "user_query": query,        # the original question, kept in scope
+                "article": article,         # the one source being analysed now
+                "research_notes": None,     # filled by the research stage
+                "final_analysis": None,     # filled by the analysis stage
             })
             notes = output["research_notes"]
             record["notes"] = notes.model_dump() if notes else None
@@ -208,9 +219,15 @@ def health():
 
 @app.post("/api/run", tags=["engine"], status_code=202)
 def start_run(request: RunRequest):
-    """Start an autonomous research run. Returns immediately with a run id."""
-    query = screen_input(request.query)
-    run_id = uuid.uuid4().hex[:12]
+    """Start an autonomous research run. Returns immediately with a run id.
+
+    THIS IS WHERE THE BROWSER'S QUESTION ARRIVES. When you click "Run Engine",
+    app.js does `POST /api/run` and this function receives it. We do NOT make the
+    caller wait ~40s for the LLM — instead we start the real work on a background
+    thread (`_execute`) and immediately hand back a run id the page can poll.
+    """
+    query = screen_input(request.query)     # guardrail: validate before anything runs
+    run_id = uuid.uuid4().hex[:12]           # a short ticket number for this run
 
     with _LOCK:
         RUNS[run_id] = {
@@ -226,15 +243,21 @@ def start_run(request: RunRequest):
             "error": None,
         }
 
+    # Kick off the slow work (understand → fetch → LLM) in the background, so
+    # this reply can return in milliseconds. `_execute` does the actual pipeline.
     threading.Thread(
         target=_execute, args=(run_id, query, request.count), daemon=True
     ).start()
-    return {"run_id": run_id}
+    return {"run_id": run_id}                # the page uses this id to poll for results
 
 
 @app.get("/api/run/{run_id}", tags=["engine"])
 def get_run(run_id: str):
-    """Poll a run. Completed articles appear here as soon as each one lands."""
+    """Poll a run. Completed articles appear here as soon as each one lands.
+
+    The page's poll() loop hits this every 1.2s. We just hand back the current
+    state of the run — including any sources that have finished so far.
+    """
     with _LOCK:
         run = RUNS.get(run_id)
         if run is None:
@@ -244,4 +267,5 @@ def get_run(run_id: str):
 
 @app.get("/", include_in_schema=False)
 def console():
+    # Serve the web page itself (index.html) when someone opens the site root.
     return FileResponse(STATIC_DIR / "index.html")

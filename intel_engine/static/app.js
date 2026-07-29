@@ -1,7 +1,21 @@
-/* Autonomous Research Engine — console behaviour.
-   A pure HTTP client: it POSTs a run, polls for progress, and renders each
-   source as it lands. It holds no engine logic, so the backend can change
-   (or this file be replaced by React) without the other knowing. */
+/* Autonomous Research Engine — the browser side (what runs on the web page).
+ *
+ * IMPORTANT (the question "how does the UI reach the LLM?"):
+ * This file runs INSIDE THE BROWSER. It never talks to the LLM directly.
+ * It only talks to OUR server (api.py) over HTTP, on localhost:8000.
+ *
+ * The full round trip is:
+ *   1. You type a question and click "Run Engine" (this file).
+ *   2. This file sends that question to our server:   POST /api/run   (see bottom of file).
+ *   3. Our server (api.py) is the one that calls the Sarvam LLM over the internet.
+ *   4. Our server saves the results as they finish.
+ *   5. This file keeps asking the server "ready yet?"  GET /api/run/{id}  (the poll() loop),
+ *      and draws each source's brief on screen the moment it arrives.
+ *
+ * So the browser and the LLM never speak to each other. The server sits in the
+ * middle: browser <-HTTP-> our server <-HTTPS-> Sarvam LLM.
+ * This file holds NO engine logic, so the backend could change (or this file be
+ * swapped for React) without the other side knowing. */
 
 const $ = id => document.getElementById(id);
 const esc = s => (s ?? "").replace(/[&<>"]/g, c =>
@@ -37,6 +51,8 @@ const bullets = items => (items && items.length)
   ? "<ul>" + items.map(i => "<li>" + esc(i) + "</li>").join("") + "</ul>"
   : '<div class="none">None identified</div>';
 
+// Build one result card from a single source's finished data (`a`). Pure
+// display: takes the notes + brief the server sent back and turns them into HTML.
 function card(a){
   const el = document.createElement("article");
   let body;
@@ -70,13 +86,19 @@ let timer = null;
 
 function stop(){ if(timer){clearInterval(timer); timer=null;} $("go").disabled = false; }
 
+// Ask the server for this run's progress every 1.2 seconds until it is done.
+// We can't get everything in one reply because each source takes ~10-15s of LLM
+// time, so we keep checking back and draw new results as they appear.
 function poll(runId){
-  let rendered = 0;
+  let rendered = 0;                         // how many source cards we've drawn so far
   timer = setInterval(async () => {
     let run;
+    // Ask our server: "what's the status of this run?"  (GET /api/run/{id})
     try { run = await (await fetch("/api/run/" + runId)).json(); }
-    catch { return; }                       // transient; next tick retries
+    catch { return; }                       // transient network blip; next tick retries
 
+    // Once the server has understood the question (Step 0), show what it
+    // decided to search for — the intent, the search terms, forecast mode.
     if (run.plan && !$("plan").dataset.filled){
       const p = run.plan;
       $("plan").innerHTML = '<div class="planbox">'
@@ -89,6 +111,9 @@ function poll(runId){
       $("plan").dataset.filled = "1";
     }
 
+    // Draw any newly-finished sources. The server appends each source to
+    // run.articles as its brief completes, so we only draw the ones we haven't
+    // drawn yet — this is what makes results appear one at a time, live.
     while (rendered < run.articles.length){
       $("out").appendChild(card(run.articles[rendered++]));
     }
@@ -113,15 +138,22 @@ function poll(runId){
   }, 1200);
 }
 
+// ===== THE START OF EVERYTHING: the "Run Engine" button =====
+// This is the exact point where your typed question leaves the browser and
+// travels to our server. If asked "how does the UI talk to the LLM?", this is
+// the line to point at: fetch("/api/run", ...) below.
 $("go").onclick = async () => {
-  $("go").disabled = true;
-  $("out").innerHTML = "";
-  $("plan").innerHTML = "";
+  $("go").disabled = true;                  // stop double-clicks while a run is going
+  $("out").innerHTML = "";                  // clear old result cards
+  $("plan").innerHTML = "";                 // clear the old "understood as" panel
   delete $("plan").dataset.filled;
   const st = $("status");
   st.className = "status show";
   st.innerHTML = '<span class="spin">◐</span>Dispatching directive…';
   try {
+    // Send the question to OUR server (api.py). $("q").value is the text you
+    // typed; $("n").value is how many sources to analyse. This is an HTTP POST
+    // to localhost:8000 — NOT a call to the LLM. api.py takes it from here.
     const res = await fetch("/api/run", {
       method: "POST",
       headers: {"Content-Type": "application/json"},
@@ -129,6 +161,8 @@ $("go").onclick = async () => {
     });
     const data = await res.json();
     if (!res.ok) throw new Error(data.detail || "Request rejected.");
+    // The server replied instantly with a run id (it does the slow work in the
+    // background). Now we start polling that id for results.
     poll(data.run_id);
   } catch (e) {
     st.className = "status show error";
@@ -137,8 +171,11 @@ $("go").onclick = async () => {
   }
 };
 
+// Pressing Enter in the text box is the same as clicking "Run Engine".
 $("q").addEventListener("keydown", e => { if (e.key === "Enter") $("go").click(); });
 
+// On page load, ask the server which LLM it is wired to, and show it in the
+// header (the little status dot + "sarvam · sarvam-30b").
 fetch("/api/health").then(r => r.json()).then(h => {
   $("dot").className = "dot on";
   $("prov").textContent = h.provider + " · " + h.model;

@@ -1,10 +1,14 @@
 <!doctype html>
+<!-- This is the web page itself: just the STRUCTURE (the boxes and buttons).
+     - How it LOOKS comes from styles.css (linked below).
+     - How it BEHAVES comes from app.js (linked at the bottom) — that's the file
+       that sends your question to the server and draws the results. -->
 <html lang="en">
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Autonomous Research Engine</title>
-<link rel="stylesheet" href="/static/styles.css">
+<link rel="stylesheet" href="/static/styles.css">   <!-- the look -->
 </head>
 <body>
 <div class="wrap">
@@ -23,22 +27,26 @@
   <div class="controls">
     <div class="field">
       <label for="q">Research Directive</label>
+      <!-- The text box where you type your question. app.js reads this box's
+           value ($("q").value) and sends it to the server. -->
       <input id="q" value="CJP protest in India and the next steps of protestors and government" maxlength="300"
              placeholder="Ask in plain language — the engine works out what to search">
     </div>
     <div>
       <label for="n">Sources</label>
+      <!-- How many news sources to analyse (1-5). -->
       <select id="n">
         <option>1</option><option>2</option><option selected>3</option>
         <option>4</option><option>5</option>
       </select>
     </div>
+    <!-- Clicking this triggers app.js, which sends everything to the server. -->
     <button id="go">Run Engine</button>
   </div>
 
-  <div class="status" id="status"></div>
-  <div id="plan"></div>
-  <div id="out"></div>
+  <div class="status" id="status"></div>   <!-- the "understanding… / searching… / done" line -->
+  <div id="plan"></div>                     <!-- shows what the engine understood + is searching for -->
+  <div id="out"></div>                      <!-- the result cards get added here, one per source -->
 
   <footer>
     Deterministic retrieval &rarr; cognitive orchestration &rarr; strategic brief
@@ -46,6 +54,8 @@
   </footer>
 </div>
 
+<!-- The behaviour: this file sends your question to the server and renders
+     the results. It is the browser-side half of "how the UI talks to the LLM". -->
 <script src="/static/app.js"></script>
 </body>
 </html>

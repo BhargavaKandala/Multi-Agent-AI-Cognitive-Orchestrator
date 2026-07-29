@@ -115,6 +115,9 @@ def render_markdown(text):
 # ----------------------------------------------------------------------------
 
 def main():
+    # This runs the EXACT same steps as the web version (query_planner ->
+    # pipeline -> engine), just printed to the terminal instead of a web page.
+    # It's a backup way to demo the engine without opening a browser.
     banner()
 
     rule("═", C.BLUE)
@@ -167,6 +170,8 @@ def main():
         stage("STAGE 3 · INTELLIGENT RESEARCH", "reading between the lines…", C.YELLOW)
         t1 = time.perf_counter()
         try:
+            # Same LLM call as the web version: runs research -> analysis for
+            # this one article and returns the notes + the finished brief.
             output = research_engine.invoke(initial_state)
         except Exception as exc:
             elapsed = time.perf_counter() - t1
