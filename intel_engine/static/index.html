@@ -1,14 +1,10 @@
 <!doctype html>
-<!-- This is the web page itself: just the STRUCTURE (the boxes and buttons).
-     - How it LOOKS comes from styles.css (linked below).
-     - How it BEHAVES comes from app.js (linked at the bottom) — that's the file
-       that sends your question to the server and draws the results. -->
 <html lang="en">
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Autonomous Research Engine</title>
-<link rel="stylesheet" href="/static/styles.css">   <!-- the look -->
+<link rel="stylesheet" href="/static/styles.css">
 </head>
 <body>
 <div class="wrap">
@@ -20,7 +16,8 @@
       <span class="badge"><span class="dot" id="dot"></span><span id="prov">connecting…</span></span>
       <span class="badge">Steps 1&ndash;2 &middot; <b>Deterministic Pipeline</b></span>
       <span class="badge">Steps 3&ndash;4 &middot; <b>LangGraph Cognition</b></span>
-      <span class="badge">v<b>0.4</b></span>
+      <span class="badge">v<b>0.5</b></span>
+      <span class="badge"><b>Local-first</b> · llama3</span>
     </div>
   </header>
 
@@ -36,7 +33,7 @@
       <label for="n">Sources</label>
       <!-- How many news sources to analyse (1-5). -->
       <select id="n">
-        <option>1</option><option>2</option><option selected>3</option>
+        <option>1</option><option selected>2</option><option>3</option>
         <option>4</option><option>5</option>
       </select>
     </div>

@@ -68,6 +68,46 @@ Future work attaches at these three seams and nowhere else.
 ## 7. Change Log
 Every structural edit is recorded here. Newest first.
 
+### v0.5 — 2026-08-18 · Local-first, dataset-centric (mentor-directed)
+Shift from an API-calling app toward a local-first, dataset-centric engine.
+- **Local models per role (`engine.py`).** `get_llm()` → `get_llm(role)` with two
+  roles: `extractor` (query planning + research notes) and `reasoner` (final
+  brief). Defaults are **local via Ollama** (`llama3`, OpenAI-compatible endpoint
+  `http://localhost:11434/v1`) — zero API tokens. The reasoner **auto-falls back
+  to hosted Sarvam** if the local call fails (`_reason_invoke`). No new
+  dependency: Ollama is a separate process reached over HTTP through the existing
+  `ChatOpenAI` seam. `active_models()` added; `/api/health` now reports the
+  per-role models. `query_planner.py` + `research_node` use the extractor.
+- **Structured output → `method="json_schema"`** (was `function_calling`) in
+  `engine.py` and `query_planner.py`. Small local models emit empty/invalid tool
+  calls; json_schema (grammar-constrained) is followed reliably. Works on Sarvam too.
+- **CPU-pinned model variant.** This machine's GPU runner crashes (`CUDA error:
+  device kernel image is invalid`), so `.env` points at `llama3-cpu` — a variant
+  created with `ollama create llama3-cpu` (Modelfile: `FROM llama3:latest`,
+  `PARAMETER num_gpu 0`, `num_thread 8`, `num_ctx 4096`). Code defaults remain the
+  generic `llama3` for a healthy-GPU clone.
+- **Full-text retrieval (`pipeline.py`).** New `_fetch_fulltext()` / `_enrich()`:
+  the selected articles' bodies are downloaded and reduced to `<p>` paragraph text
+  (capped at `FULLTEXT_CHARS`, default 2000) instead of reasoning over the RSS
+  snippet. Best-effort (keeps snippet on failure); `FETCH_FULLTEXT=0` disables it.
+- **Dataset layer + provenance (new `store.py`, stdlib `sqlite3`).** Persists
+  `documents` and `findings` to `intel_engine/data/engine.db` (gitignored), linked
+  by `doc_id`. `api._execute` upserts each fetched doc and saves each finding;
+  `ProcessedArticle` gained an optional `doc_id`. Small offline fallback: reuse
+  recent stored docs when no live articles return. `/api/health` reports counts.
+- **Defaults for CPU responsiveness.** Run source count default 3 → 2; the
+  analysis prompt now asks for a concise brief (fewer output tokens = faster CPU).
+- **Verified live:** `/api/health` shows `extractor/reasoner = ollama:llama3-cpu`;
+  a full `POST /api/run` completed on local models (plan ~20s; full-text source
+  ~120s cognition; ~3 min for 1 full-text source) with structured notes, a
+  grounded brief, `doc_id` provenance, and the dataset growing (documents/findings
+  counts incremented). No GPU crash on the CPU-pinned model.
+- **Not yet built:** Milestone 4 (structured `Brief` with per-fact source links +
+  visual dashboard) — designed, deferred.
+- **Config:** `.env.example` rewritten around the per-role local-first model
+  block; `.env` (local) points the two roles at `llama3-cpu`. `.gitignore` ignores
+  `intel_engine/data/` and `*.db`.
+
 ### 2026-07-29 · Complexity trim + renamed walkthrough
 - **Removed dead `_as_text()` from `engine.py`.** It only reshaped Gemini's
   list-of-blocks content; the active Sarvam path returns a plain string, so

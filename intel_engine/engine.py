@@ -7,59 +7,94 @@ from dotenv import load_dotenv
 load_dotenv()
 
 # ---------------------------------------------------------------------------
-# Provider factory — the single seam where the cognitive layer's model is
-# chosen. Architectural Rule #4 (model-agnostic) is enforced here: swapping
-# Sarvam for Gemini, a fine-tuned checkpoint, or an on-prem open-weights model
-# is a config change, not a code change. The graph below never knows which
-# model it is talking to.
+# Provider factory — the single seam where each cognitive task's model is
+# chosen. There are now two ROLES, so the cheap work runs on a small LOCAL
+# model and only the heavy reasoning reaches for a bigger one:
 #
-# Sarvam is served over an OpenAI-compatible endpoint, so it is driven through
-# LangChain's ChatOpenAI with a Sarvam base_url — no Sarvam-specific SDK, and
-# no new compiled dependency (openai/tiktoken are already vetted under SAC).
+#   "extractor"  — query planning + research-note extraction. Small, fast, runs
+#                  LOCALLY through Ollama (e.g. qwen3:4b). Spends zero API tokens.
+#   "reasoner"   — the final strategic brief. Local by default (llama3), with an
+#                  automatic fall back to hosted Sarvam if the local call fails.
+#
+# Every model here is reached over an OpenAI-compatible endpoint via LangChain's
+# ChatOpenAI, so Ollama (local), Sarvam (hosted), a fine-tuned checkpoint, or an
+# on-prem server are all the SAME code path — only the base_url + model change.
+# No Ollama SDK and no new compiled dependency (SAC-safe): Ollama is a separate
+# local process we just talk HTTP to.
 # ---------------------------------------------------------------------------
 
-# Sensible default model per provider, used when LLM_MODEL is left unset.
-_DEFAULT_MODELS = {"sarvam": "sarvam-30b", "gemini": "gemini-flash-latest"}
-
-LLM_PROVIDER = os.getenv("LLM_PROVIDER", "sarvam")
-LLM_MODEL = os.getenv("LLM_MODEL") or _DEFAULT_MODELS.get(LLM_PROVIDER, "")
 LLM_TEMPERATURE = float(os.getenv("LLM_TEMPERATURE", "0.2"))
+
+# Local Ollama server (OpenAI wire-compatible). One daemon, many models.
+OLLAMA_BASE_URL = os.getenv("OLLAMA_BASE_URL", "http://localhost:11434/v1")
+
+# Per-role provider + model. Defaults are fully local; override in .env.
+# llama3 (8B, non-thinking) is used for BOTH roles: it follows json_schema
+# reliably and, unlike qwen3's thinking mode, does not spend minutes "reasoning"
+# out loud before answering. On a machine whose GPU runner is healthy you can
+# point the extractor at a smaller/faster model here.
+EXTRACTOR_PROVIDER = os.getenv("EXTRACTOR_PROVIDER", "ollama")
+EXTRACTOR_MODEL = os.getenv("EXTRACTOR_MODEL", "llama3")
+REASONER_PROVIDER = os.getenv("REASONER_PROVIDER", "ollama")
+REASONER_MODEL = os.getenv("REASONER_MODEL", "llama3")
+
+# Hosted fallback for the reasoner — used ONLY if the local reasoner call raises.
+REASONER_FALLBACK_PROVIDER = os.getenv("REASONER_FALLBACK_PROVIDER", "sarvam")
+REASONER_FALLBACK_MODEL = os.getenv("REASONER_FALLBACK_MODEL",
+                                    os.getenv("LLM_MODEL") or "sarvam-30b")
 
 # Sarvam's sovereign inference endpoint (OpenAI wire-compatible).
 SARVAM_BASE_URL = os.getenv("SARVAM_BASE_URL", "https://api.sarvam.ai/v1")
 
 
-def get_llm():
-    """Return a chat model for the configured provider."""
-    if LLM_PROVIDER == "sarvam":
-        from langchain_openai import ChatOpenAI
+def _build_chat(provider: str, model: str):
+    """Construct a chat model for one provider. Everything is ChatOpenAI."""
+    from langchain_openai import ChatOpenAI
 
+    if provider == "ollama":
+        # Local server. api_key is required by the client but never checked.
+        return ChatOpenAI(model=model, temperature=LLM_TEMPERATURE,
+                          api_key="ollama", base_url=OLLAMA_BASE_URL)
+    if provider == "sarvam":
         api_key = os.getenv("SARVAM_API_KEY")
         if not api_key:
             raise ValueError(
                 "SARVAM_API_KEY is not set. Add it to the project .env "
                 "(get one at https://dashboard.sarvam.ai)."
             )
-        return ChatOpenAI(
-            model=LLM_MODEL,
-            temperature=LLM_TEMPERATURE,
-            api_key=api_key,
-            base_url=SARVAM_BASE_URL,
-        )
-
-    # if LLM_PROVIDER == "gemini":
-    #     # Kept as a fallback provider / demo parachute.
-    #     from langchain_google_genai import ChatGoogleGenerativeAI
-
-    #     return ChatGoogleGenerativeAI(model=LLM_MODEL, temperature=LLM_TEMPERATURE)
-
-    raise ValueError(
-        f"Unsupported LLM_PROVIDER {LLM_PROVIDER!r}. Set it in the project .env "
-        "to 'sarvam' or 'gemini'."
-    )
+        return ChatOpenAI(model=model, temperature=LLM_TEMPERATURE,
+                          api_key=api_key, base_url=SARVAM_BASE_URL)
+    raise ValueError(f"Unsupported provider {provider!r}. Use 'ollama' or 'sarvam'.")
 
 
-llm = get_llm()
+def get_llm(role: str = "reasoner"):
+    """Return the chat model configured for a task role ('extractor'/'reasoner')."""
+    if role == "extractor":
+        return _build_chat(EXTRACTOR_PROVIDER, EXTRACTOR_MODEL)
+    return _build_chat(REASONER_PROVIDER, REASONER_MODEL)
+
+
+def active_models() -> dict:
+    """What /api/health reports — proves which local models are wired in."""
+    return {
+        "extractor": f"{EXTRACTOR_PROVIDER}:{EXTRACTOR_MODEL}",
+        "reasoner": f"{REASONER_PROVIDER}:{REASONER_MODEL}",
+        "reasoner_fallback": f"{REASONER_FALLBACK_PROVIDER}:{REASONER_FALLBACK_MODEL}",
+    }
+
+
+# Build the two role models once at import time.
+extractor_llm = get_llm("extractor")
+reasoner_llm = get_llm("reasoner")
+
+
+def _reason_invoke(prompt):
+    """Call the reasoner locally; fall back to hosted Sarvam on any failure."""
+    try:
+        return reasoner_llm.invoke(prompt)
+    except Exception:
+        fallback = _build_chat(REASONER_FALLBACK_PROVIDER, REASONER_FALLBACK_MODEL)
+        return fallback.invoke(prompt)
 
 
 # Node 1: Step 3 — Intelligent Research
@@ -68,12 +103,11 @@ def research_node(state: EngineState) -> dict:
     user_query = state.get("user_query", "")
 
     # Force the LLM to output according to the strict ResearchNotes structure.
-    # method="function_calling" (tool calling) is the most portable structured-
-    # output path across providers — it works identically on Sarvam's
-    # OpenAI-compatible endpoint and on Gemini, so switching providers needs no
-    # change here. (If a provider ever needs native JSON-schema mode instead,
-    # that is the only line to revisit.)
-    structured_llm = llm.with_structured_output(ResearchNotes, method="function_calling")
+    # method="json_schema" constrains generation to the schema via a grammar.
+    # Local models (Ollama) follow this far more reliably than tool-calling, and
+    # hosted Sarvam supports it too — so the same line works for both. (Tool
+    # calling was the old path; small local models emit invalid/empty tool calls.)
+    structured_llm = extractor_llm.with_structured_output(ResearchNotes, method="json_schema")
 
     # Domain-agnostic prompt. The engine adapts to whatever the user asked —
     # nothing here is hardcoded to any subject. The user's request is passed in
@@ -123,7 +157,8 @@ def analysis_node(state: EngineState) -> dict:
 
     User's request: "{user_query}"
 
-    Cover explicitly:
+    Be concise — one or two sentences per point, well under 180 words total. On a
+    local CPU model, a shorter brief is also a faster one. Cover explicitly:
     1. What actually happened
     2. Why it matters
     3. Likely next steps and future strategic implications
@@ -142,8 +177,10 @@ def analysis_node(state: EngineState) -> dict:
     """
 
     # Second call OUT to the LLM: sends the prompt and gets back the finished,
-    # human-readable brief (Markdown text). response.content is that text.
-    response = llm.invoke(prompt)
+    # human-readable brief (Markdown text). This runs on the LOCAL reasoner
+    # (llama3), and only if that fails does it fall back to hosted Sarvam.
+    # response.content is the brief text.
+    response = _reason_invoke(prompt)
     return {"final_analysis": response.content}
 
 # Wiring the two stages into a graph (this is the "LangGraph brain").

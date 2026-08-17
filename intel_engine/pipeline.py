@@ -28,6 +28,11 @@ load_dotenv()
 
 _TAG_RE = re.compile(r"<[^>]+>")
 _WS_RE = re.compile(r"\s+")
+# Pulls the readable paragraphs out of a full HTML article page.
+_P_RE = re.compile(r"<p[^>]*>(.*?)</p>", re.I | re.S)
+# Full-text fetch can be turned off (FETCH_FULLTEXT=0) if a demo needs to be fast.
+_FETCH_FULLTEXT = os.getenv("FETCH_FULLTEXT", "1") != "0"
+_FULLTEXT_CHARS = int(os.getenv("FULLTEXT_CHARS", "2000"))
 # Regional defaults for Google News. These tune *relevance ranking*, not the
 # topic — the topic always comes from the query. Override via env if needed.
 _GN_HL = os.getenv("GNEWS_HL", "en-IN")
@@ -80,8 +85,44 @@ class DataPipeline:
                 self.seen_titles.add(title_key)
                 collected.append(art)
                 if len(collected) >= page_size:   # got enough — stop early
-                    return collected
-        return collected
+                    return self._enrich(collected)
+        return self._enrich(collected)
+
+    # -- Full-text enrichment (Step 2, depth) --------------------------------
+
+    def _enrich(self, articles: list[ProcessedArticle]) -> list[ProcessedArticle]:
+        """Replace thin RSS snippets with the real article body where possible.
+
+        Only the final selected articles are fetched (a handful), so this adds a
+        few network calls, not hundreds. Best-effort: if a page can't be fetched
+        or parsed, the original snippet is kept — retrieval never fails on this.
+        """
+        if not _FETCH_FULLTEXT:
+            return articles
+        for art in articles:
+            body = self._fetch_fulltext(art.url)
+            # Only upgrade if the body is genuinely richer than the snippet.
+            if body and len(body) > len(art.content):
+                art.content = body
+        return articles
+
+    def _fetch_fulltext(self, url: str) -> str:
+        """Download one article page and reduce it to clean paragraph text."""
+        if not url:
+            return ""
+        try:
+            resp = requests.get(url, timeout=12, allow_redirects=True,
+                                headers={"User-Agent": "Mozilla/5.0"})
+        except requests.RequestException:
+            return ""
+        if resp.status_code != 200:
+            return ""
+        # Prefer real <p> paragraphs (drops nav/boilerplate); fall back to a
+        # flat strip of the whole page if the site uses no <p> tags.
+        paras = [_strip_html(p) for p in _P_RE.findall(resp.text)]
+        paras = [p for p in paras if len(p) > 40]
+        text = " ".join(paras) if paras else _strip_html(resp.text)
+        return text[:_FULLTEXT_CHARS].strip()
 
     # -- Sources -------------------------------------------------------------
 

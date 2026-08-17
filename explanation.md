@@ -24,8 +24,10 @@ design:
 
 - **Deterministic half** — plain Python. Fetches and cleans data. Same input
   always gives the same output. No "thinking".
-- **Cognitive half** — the LLM (Sarvam). Understands the request, researches,
-  and writes the brief. This is the part that interprets and adapts.
+- **Cognitive half** — a **local** LLM (llama3, run through Ollama on this
+  machine). Understands the request, researches, and writes the brief. This is
+  the part that interprets and adapts. Hosted Sarvam stays available as an
+  automatic fallback, but the default now spends **zero API tokens** (see §13).
 
 Why it matters: an ordinary data pipeline runs fixed functions and **cannot
 decide to dig deeper or change course**. Real analysis does exactly that. So the
@@ -153,14 +155,18 @@ browser in one step.) The auto-generated API page is at **/docs**.
 
 ---
 
-## 9. The model, and the plan for a local 30B (future work)
+## 9. The model — now local by default (this is done, not just planned)
 
-**Today:** the thinking half runs on **Sarvam's hosted API** (`sarvam-30b`) — an
-Indian, sovereign, OpenAI-compatible model. Fast and cheap (about ₹0.04 per run).
+**Today (updated):** the thinking half runs on a **local model — `llama3` (8B)
+served by Ollama** on this machine. No API key, no tokens, works offline. Hosted
+**Sarvam** (`sarvam-30b`) is kept as an automatic fallback and as the fast/high-
+quality option for the final brief. The switch between local and hosted is a
+one-line change in `.env` — the engine never learns the difference. Full detail
+of how this was wired is in **§13**.
 
-**The plan** is to move to a **local / on-prem `sarvam-30b`** (open-weights,
-Apache-2.0) and eventually **fine-tune** it on our own data — so the whole system
-can run air-gapped, with nothing leaving the premises.
+**The remaining plan** is to **fine-tune** a local open-weights model on our own
+collected data (now being saved by the new dataset layer, §13) — so the system
+not only runs air-gapped but adapts to our domain.
 
 **Approach, in order:**
 1. **Keep the API for now** — the fast path that proves the system works.
@@ -202,12 +208,158 @@ Concrete next steps, roughly easiest → most ambitious:
 
 ## 11. What it does not do yet (honest limits)
 
-- **Reads headlines + snippets, not full articles.** Freshness and relevance are
-  solved; reading the full article text is the next upgrade (proposal #1).
+- **Local reasoning is slow on this laptop.** The machine's GPU runner is broken
+  (a driver/CUDA issue), so the local model runs on **CPU** — correct, but ~1–3
+  minutes per source. Fixing the GPU, or flipping the brief to hosted Sarvam, is
+  a one-line change (see §13). ✅ *Full-article reading (headlines→full text) is
+  now done — see §13.*
+- **Retrieval relevance is still keyword-level.** Full text is fetched, but the
+  engine can still pick a loosely-related article; a relevance gate is future work.
 - **Fresh *news*, not live social media yet.** The design lets a social source
   drop in later without touching anything else (proposal #2).
 - **One-shot for now.** The next architectural step is the self-checking loop
   (proposal #3) — the direction toward a fuller multi-agent system.
+
+---
+
+## 12. Proposed next stage — the upgrade roadmap
+
+This is the section to walk through when proposing where the project goes next.
+Section 10 lists individual ideas; this one frames them as a **staged roadmap**
+and, for each item, says **what it proves** — because that is really what is
+being evaluated.
+
+**The one-line pitch:** today the engine is a **straight-line relay** —
+understand → fetch → research → analyse, once per article. Every upgrade below
+moves it toward what the LangGraph design was *built for* but doesn't yet do: a
+**cyclic, self-correcting agent that reasons across all sources together**,
+instead of one article at a time. That shift — from *script* to *agent* — is the
+whole story.
+
+### Stage A — Become an agent (highest impact, uses LangGraph properly)
+
+1. **Close the loop with a self-critique step.** Add a *critic* node after the
+   analysis node that grades the brief ("is every claim backed by a source?")
+   and, if it fails, **routes back** to research with feedback. This is the first
+   real use of LangGraph's **cycles and branching** — the exact reason LangGraph
+   was chosen over a plain script — and it directly attacks the credibility gap.
+   *Proves: genuine agentic orchestration, not just chaining LLM calls.*
+2. **Synthesise across sources, not one brief per article.** Today each article
+   gets its own isolated brief. Add a final *synthesis* node that takes **all**
+   the per-article notes and writes **one consolidated brief** — corroborated
+   facts, contradictions between sources, and the forecast the user asked for.
+   *Proves: the engine reasons over a whole corpus — the real analyst value.*
+3. **Ground every claim with a citation.** Make the final brief tag each claim
+   with the source it came from, e.g. `[Source 2]`. Cheap to add; it's the line
+   between a demo and something someone would actually trust.
+   *Proves: traceability and grounding are taken seriously.*
+
+### Stage B — Make it deeper and more robust
+
+4. **Read full articles, not just headlines** (from §10). Fetch the real article
+   body before analysis — the single biggest quality jump available.
+5. **Retry-on-empty for structured notes.** We already hit the case where the
+   model returns no structured notes and the run had to degrade. Upgrade the
+   guard to **retry once with a stricter prompt, then degrade** — turning a known
+   failure mode into a demonstrated fix.
+   *Proves: the known weak spot is handled, not hidden.*
+6. **Persist every run to a file / small database.** Save query, sources, brief
+   and timings. This gives trend-over-time, and — more importantly — becomes the
+   **training set** for the local fine-tuned model (feeds §9 and §10.4).
+
+### Stage C — The vision (sovereignty + measurability)
+
+7. **Go local + fine-tuned `sarvam-30b`** (from §9). Serve the open-weights model
+   on-prem and LoRA fine-tune it on the collected runs, so the whole pipeline runs
+   **air-gapped** with nothing leaving the premises — a one-line config change.
+8. **Add a second class of source** (e.g. an official feed or social signal). One
+   more `_fetch_*` method proves the source pattern and the dedup layer scale.
+
+### Suggested sequence to propose
+
+| Phase | Ship | The message |
+|-------|------|-------------|
+| **Next milestone** | #1 critic loop + #2 synthesis | "It now self-corrects and reasons across all sources." |
+| **Then** | #3 citations + #4 full-text + #5 retry | "It's grounded, traceable, and robust to failures." |
+| **Vision** | #6 collect runs + #7 local model | "It becomes measurable and fully sovereign." |
+
+**My recommendation:** propose **#1 and #2 as the immediate next milestone.**
+They change the *category* of the system (script → agent), they are the most
+visible in a live demo, and #1 is what finally justifies the LangGraph choice.
+
+---
+
+## 13. Local-first upgrade — what changed, and how to run it
+
+This section records the mentor-directed shift from "an API-calling app" toward a
+**local-first, dataset-centric** engine. Three milestones landed.
+
+### 13.1 Local models, chosen per task (Milestone 1)
+The engine no longer calls one hosted model for everything. `engine.py` now picks
+a model **per role**, via `get_llm(role)`:
+
+| Role | What it does | Model (default) | Cost |
+|------|--------------|-----------------|------|
+| **extractor** | query planning + research-note extraction (the frequent, cheap calls) | local `llama3` (Ollama) | free |
+| **reasoner** | the final strategic brief | local `llama3`, **auto-fallback to hosted Sarvam** if the local call fails | free |
+
+- **Why Ollama:** it's a separate local process we talk to over an
+  OpenAI-compatible HTTP endpoint. So the *same* `ChatOpenAI` code path serves
+  local Ollama, hosted Sarvam, or a future fine-tuned model — only the `base_url`
+  and model name change. No new Python dependency (important — this machine's
+  Smart App Control blocks compiled wheels).
+- **Structured output** switched from tool-calling to `method="json_schema"`,
+  which small local models follow far more reliably (tool-calling returned empty
+  results on them).
+- **CPU-pinned model.** This laptop's GPU runner crashes (`CUDA error: device
+  kernel image is invalid`), so we run a CPU-pinned variant, `llama3-cpu`, created
+  once with `ollama create llama3-cpu -f Modelfile` where the Modelfile is
+  `FROM llama3:latest` + `PARAMETER num_gpu 0` + `PARAMETER num_thread 8`.
+
+**How to switch model strategy (one line in `.env`, no code change):**
+```
+# Fully local (default): free, ~1–3 min/source on CPU
+REASONER_PROVIDER=ollama    REASONER_MODEL=llama3-cpu
+# Fast demo / top quality: keep extraction local & free, put the brief on Sarvam
+REASONER_PROVIDER=sarvam    REASONER_MODEL=sarvam-30b
+```
+
+### 13.2 Full-text retrieval (Milestone 2)
+`pipeline.py` now fetches the **real article body**, not just the RSS headline +
+snippet: for the handful of selected articles it downloads the page, keeps the
+readable `<p>` paragraphs, and caps the text (`FULLTEXT_CHARS`, default 2000).
+Best-effort — if a page can't be fetched it keeps the snippet, so retrieval never
+fails. Set `FETCH_FULLTEXT=0` to skip it for a faster demo.
+
+### 13.3 The dataset layer + provenance (Milestone 3)
+New `store.py` (stdlib `sqlite3`, no dependency) persists everything to
+`intel_engine/data/engine.db` (gitignored):
+- **`documents`** — every fetched article (source, url, title, timestamps, text).
+- **`findings`** — every analysed source: the structured notes + the brief,
+  linked to its document by **`doc_id`**. That link is the **provenance** — a
+  brief can be traced back to the exact source it came from.
+
+This is the seed of the fine-tuning dataset (§9): the good runs now accumulate
+instead of vanishing into a prompt. `GET /api/health` reports the running counts
+(`"dataset": {"documents": N, "findings": N}`). There's also a small **offline
+fallback**: if no live articles come back, the engine reuses recently stored ones.
+
+### 13.4 How to run (unchanged command, now local)
+```powershell
+# 1. make sure the local model server is up and the models exist
+ollama serve            # (usually already running)
+ollama pull llama3      # once
+# 2. start the engine exactly as before
+cd intel_engine
+.\venv\Scripts\python.exe -m uvicorn api:app --host 127.0.0.1 --port 8000
+```
+Open http://127.0.0.1:8000. `GET /api/health` now shows the local models and the
+dataset size.
+
+### 13.5 Still to do (Milestone 4, not yet built)
+The structured brief + visual dashboard (facts-with-source shown separately from
+the model's synthesis, plus a simple chart) is designed but not yet implemented —
+it's the natural next step and pairs with proposal #3 in §12.
 
 ---
 

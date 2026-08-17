@@ -23,8 +23,10 @@ from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field
 
 from pipeline import DataPipeline
-from engine import research_engine, LLM_PROVIDER, LLM_MODEL
+from engine import research_engine, active_models, REASONER_MODEL
 from query_planner import plan_search
+from schema import ProcessedArticle
+import store
 
 STATIC_DIR = Path(__file__).parent / "static"
 
@@ -35,7 +37,7 @@ app = FastAPI(
         "Deterministic data pipeline (Steps 1-2) feeding a LangGraph "
         "cognitive engine (Steps 3-4)."
     ),
-    version="0.4",
+    version="0.5",
 )
 
 # Serve the split-out console assets (styles.css, app.js) referenced by
@@ -53,7 +55,7 @@ _LOCK = threading.Lock()
 #
 # Every request enters the cognitive layer through here, and every generated
 # brief leaves through here. Today these are minimal sanity checks; content
-# classification, PII screening and refusal policies attach at these two
+# classification, PII(Personal Identifiable Information) screening and refusal policies attach at these two
 # functions without touching the engine or the UI.
 # ---------------------------------------------------------------------------
 
@@ -92,8 +94,9 @@ class RunRequest(BaseModel):
         ),
     )
     count: int = Field(
-        default=3, ge=1, le=5,
-        description="Number of articles to carry through the cognitive graph.",
+        default=2, ge=1, le=5,
+        description="Number of articles to carry through the cognitive graph. "
+                    "Default 2 keeps a local-CPU demo responsive.",
     )
 
 
@@ -148,9 +151,24 @@ def _execute(run_id: str, query: str, count: int):
         return
 
     if not articles:
-        _publish(run_id, status="error", stage="No sources retrieved",
-                 error="No articles returned. Check NEWS_API_KEY and connectivity.")
-        return
+        # Offline fallback: no live results (no network / rate-limited) — reuse
+        # whatever we already stored locally so the engine can still run.
+        cached = store.recent_documents(limit=count)
+        if cached:
+            articles = [ProcessedArticle(title=c["title"], source=c["source"],
+                                         url=c["url"], published_at=c["published_at"],
+                                         content=c["content"], doc_id=c["doc_id"])
+                        for c in cached]
+            _publish(run_id, stage=f"Offline: reusing {len(articles)} stored sources")
+        else:
+            _publish(run_id, status="error", stage="No sources retrieved",
+                     error="No live articles and nothing in the local store yet.")
+            return
+
+    # Persist every fetched source to the local dataset and tag it with its
+    # provenance id, so a brief can later be traced back to its exact source.
+    for art in articles:
+        art.doc_id = store.upsert_document(art, query=query)
 
     _publish(run_id, total=len(articles), fetch_ms=round(fetch_ms, 1),
              stage=f"Retrieved {len(articles)} unique sources")
@@ -161,6 +179,7 @@ def _execute(run_id: str, query: str, count: int):
 
         record = {
             "index": idx,
+            "doc_id": article.doc_id,          # provenance: ties back to the stored source
             "title": article.title,
             "source": article.source,
             "url": article.url,
@@ -185,6 +204,9 @@ def _execute(run_id: str, query: str, count: int):
             notes = output["research_notes"]
             record["notes"] = notes.model_dump() if notes else None
             record["analysis"] = screen_output(output["final_analysis"] or "")
+            # Persist the analysed source to the dataset, linked by doc_id.
+            store.save_finding(run_id, article.doc_id, record["notes"],
+                               record["analysis"], REASONER_MODEL)
         except Exception as exc:
             record["error"] = _explain(exc)
         record["seconds"] = round(time.perf_counter() - t1, 1)
@@ -213,8 +235,8 @@ def _explain(exc: Exception) -> str:
 
 @app.get("/api/health", tags=["system"])
 def health():
-    """Report which cognitive provider this instance is wired to."""
-    return {"status": "online", "provider": LLM_PROVIDER, "model": LLM_MODEL}
+    """Report the local models per task role and how big the dataset is."""
+    return {"status": "online", "models": active_models(), "dataset": store.stats()}
 
 
 @app.post("/api/run", tags=["engine"], status_code=202)

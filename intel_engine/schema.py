@@ -40,12 +40,15 @@ class SearchPlan(BaseModel):
 
 
 # 1. Processed Article — a cleaned, deduplicated source item.
+# `doc_id` is filled once the article is saved to the local store (store.py); it
+# is the provenance key that ties a finding/brief back to its exact source.
 class ProcessedArticle(BaseModel):
     title: str
     source: str
     url: str
     published_at: str
     content: str
+    doc_id: Optional[str] = None
 
 
 # 2. Research Output Schema — the structured notes the research node must emit.

@@ -11,7 +11,7 @@ raw prose. That preserves the strict deterministic/cognitive boundary while
 making the extractor genuinely understand what is being asked.
 """
 
-from engine import llm  # reuse the single configured provider (Sarvam today)
+from engine import extractor_llm  # the small LOCAL model for cheap extraction
 from schema import SearchPlan
 
 _PLANNER_PROMPT = """You are the query planner for an autonomous news-intelligence engine.
@@ -37,7 +37,7 @@ def plan_search(prompt: str) -> SearchPlan:
     Degrades gracefully: if the model call fails for any reason, the raw prompt
     is used as a single query so retrieval still runs.
     """
-    planner = llm.with_structured_output(SearchPlan, method="function_calling")
+    planner = extractor_llm.with_structured_output(SearchPlan, method="json_schema")
     try:
         # Ask the LLM to read the question and return a clean plan (search terms,
         # intent, is-it-a-forecast). This is the "understand" step, before any

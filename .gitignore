@@ -44,3 +44,7 @@ desktop.ini
 # ---------------------------------------------------------------------------
 *.log
 briefs/
+
+# Local knowledge store (the accumulating dataset — machine-local, not committed)
+intel_engine/data/
+*.db

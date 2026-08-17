@@ -174,9 +174,12 @@ $("go").onclick = async () => {
 // Pressing Enter in the text box is the same as clicking "Run Engine".
 $("q").addEventListener("keydown", e => { if (e.key === "Enter") $("go").click(); });
 
-// On page load, ask the server which LLM it is wired to, and show it in the
-// header (the little status dot + "sarvam · sarvam-30b").
+// On page load, ask the server which local models it is wired to, and show them
+// in the header (the little status dot + e.g. "ollama:llama3-cpu" + dataset size).
 fetch("/api/health").then(r => r.json()).then(h => {
   $("dot").className = "dot on";
-  $("prov").textContent = h.provider + " · " + h.model;
+  var m = h.models || {};
+  var ds = h.dataset || {};
+  $("prov").textContent = (m.reasoner || "?") + "  ·  dataset: "
+    + (ds.documents || 0) + " docs";
 }).catch(() => { $("prov").textContent = "engine offline"; });
