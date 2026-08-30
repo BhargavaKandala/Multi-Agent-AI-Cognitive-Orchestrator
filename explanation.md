@@ -356,10 +356,31 @@ cd intel_engine
 Open http://127.0.0.1:8000. `GET /api/health` now shows the local models and the
 dataset size.
 
-### 13.5 Still to do (Milestone 4, not yet built)
-The structured brief + visual dashboard (facts-with-source shown separately from
-the model's synthesis, plus a simple chart) is designed but not yet implemented —
-it's the natural next step and pairs with proposal #3 in §12.
+### 13.5 Structured brief + visual dashboard (Milestone 4) — done (v0.6)
+The console now shows the engine's core principle **visually**: every result card
+is split into two clearly separated regions, so the reader never confuses what a
+source *supports* from what the model *inferred*.
+
+- **"From the source" (grounded facts)** — the extractor's `ResearchNotes`
+  (trends, institutions, hidden relationships, policy), styled in the cyan
+  data accent, with the origin link. This is what the article actually supports.
+- **"Engine synthesis" (model interpretation)** — the reasoner's brief, styled in
+  the magenta cognition accent and explicitly labelled as interpretation.
+- **Uncertainty note** — one honest sentence, added as a single new field on the
+  extractor's existing `json_schema` call (no extra LLM call, no new failure
+  surface), shown as an amber caveat between the two regions.
+- **Source timeline** — a zero-dependency inline-SVG strip placing every analysed
+  source on one horizontal axis by publish date; sources with an unreadable date
+  cluster in a right-hand band so they never collide with dated ones. Click a
+  node to jump to its card.
+
+Why this design (not a second structured LLM call): the facts/synthesis boundary
+already exists in the pipeline (extractor = facts, reasoner = synthesis), so the
+dashboard simply *shows* that boundary. It adds no new model failure mode — which
+matters on a small local model — and keeps the fine-tuning dataset clean. The
+console also got a polish pass: one shared inset-accent language, themed browser
+surfaces (scrollbar, selection, focus, caret), and `prefers-reduced-motion`
+support. Design spec: `docs/superpowers/specs/2026-08-30-structured-brief-dashboard-design.md`.
 
 ---
 

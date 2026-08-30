@@ -121,16 +121,21 @@ Copy `.env.example` to `.env` in the **root** directory and fill in your keys:
 
 | Key | Source | Required |
 |-----|--------|----------|
-| `NEWS_API_KEY` | https://newsapi.org | Always |
-| `SARVAM_API_KEY` | https://dashboard.sarvam.ai | When `LLM_PROVIDER=sarvam` (default) |
-| `GOOGLE_API_KEY` | https://aistudio.google.com/apikey | Only when `LLM_PROVIDER=gemini` (fallback) |
+| `NEWS_API_KEY` | https://newsapi.org | Always (secondary retrieval source) |
+| `SARVAM_API_KEY` | https://dashboard.sarvam.ai | Only when a role points at hosted Sarvam (reasoner fallback / fast-demo) |
 
-The cognitive provider is selected entirely in `.env` — no code change:
+As of **v0.5** the engine is **local-first**: the default models run locally via
+[Ollama](https://ollama.com) at zero API cost, and a model is chosen **per role**
+entirely in `.env` — no code change. Local ↔ hosted ↔ fine-tuned is a
+configuration switch.
 
-| `LLM_PROVIDER` | `LLM_MODEL` | Notes |
-|----------------|-------------|-------|
-| `sarvam` (default) | `sarvam-30b` | Sovereign, OpenAI-compatible. `sarvam-105b` available for deeper reasoning at ~1.6× output cost. |
-| `gemini` | `gemini-flash-latest` | Fallback / demo parachute. |
+| Role | Default | Notes |
+|------|---------|-------|
+| `EXTRACTOR_*` | `ollama` / `llama3` | Query planning + research notes (frequent, cheap) |
+| `REASONER_*` | `ollama` / `llama3` | The final brief; **auto-falls back to hosted Sarvam** on failure |
+
+For a fast demo, keep extraction local and put the brief on Sarvam:
+`REASONER_PROVIDER=sarvam`, `REASONER_MODEL=sarvam-30b`. See `PROJECT_DOCUMENTATION.md` §9.
 
 ---
 
@@ -159,21 +164,21 @@ Interactive documentation is generated automatically at **http://127.0.0.1:8000/
 |----------|---------|
 | `POST /api/run` | Start a run — `{"query": "...", "count": 3}` returns `{"run_id": "..."}` |
 | `GET /api/run/{id}` | Poll a run; completed sources appear as they land |
-| `GET /api/health` | Reports the active cognitive provider |
+| `GET /api/health` | Reports the per-role models and the local dataset size |
 
 ---
 
 ## Performance
 
-Measured on `gemini-flash-latest`:
+Local `llama3-cpu` (this laptop's GPU runner is broken, so inference is CPU-only):
 
 | Phase | Time |
 |-------|------|
-| Steps 1-2 — retrieval + preprocessing | ~0.5–1.3 s |
-| Steps 3-4 — cognition, per source | ~35–45 s |
-| Full run, 3 sources | ~2 min |
+| Steps 1-2 — retrieval + full-text fetch | sub-second to a few seconds per source |
+| Steps 3-4 — cognition, per source | ~1–3 min (full-text) |
+| Verified full run, 1 full-text source | ~204 s |
 
-The bottleneck is entirely model inference; the deterministic layer is sub-second. Sources are independent, so throughput scales horizontally with model replicas.
+The bottleneck is entirely model inference; the deterministic layer is sub-second. On a working GPU, or with the brief flipped to hosted Sarvam (a one-line `.env` change), per-source cognition drops to seconds.
 
 ---
 
@@ -195,7 +200,7 @@ Because the cognitive layer is model-agnostic, switching to a different provider
 
 Recorded honestly, with the intended fix.
 
-- **Source depth.** Google News RSS and NewsAPI return headlines and short snippets, not full article bodies, so the cognitive layer reasons over a teaser. Freshness and query-relevance are handled (v0.4); full-text retrieval is the next depth upgrade.
+- **Retrieval relevance.** Full article bodies are now fetched (v0.5), so the cognitive layer reasons over real content. Relevance is still keyword-level, though — the engine can pick a loosely-related article; a deterministic relevance gate is the next retrieval upgrade.
 - **No true social feeds yet.** "Immediate" today means fresh news, not X/Reddit chatter. The multi-source retriever is built so a social adapter is a drop-in addition in `pipeline.py`.
 - **No verification layer.** Analysis is grounded in the retrieved source, but claims are not independently fact-checked. A Verifier node is the planned addition, and the graph is structured to accept one.
 - **In-memory run store.** Runs are held in a process-local dictionary and do not survive a restart.
@@ -204,9 +209,9 @@ Recorded honestly, with the intended fix.
 
 ## Roadmap
 
-1. Full-text retrieval + deterministic relevance gate (Steps 1-2)
-2. Provider swap for sovereign / on-prem deployment
-3. Guardrails at the service boundary
+1. ~~Full-text retrieval~~ (done, v0.5) + deterministic relevance gate (Steps 1-2)
+2. ~~Local-first / on-prem model layer~~ (done, v0.5); fine-tune on the collected dataset
+3. ~~Structured brief + visual dashboard~~ (done, v0.6 — facts-vs-synthesis, uncertainty note, source timeline)
 4. Cyclic Researcher ↔ Critic loop
 5. Full multi-agent decomposition: Retriever · Researcher · Verifier · Analyst · Critic
 

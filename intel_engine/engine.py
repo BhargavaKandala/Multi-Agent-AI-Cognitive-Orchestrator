@@ -117,6 +117,10 @@ def research_node(state: EngineState) -> dict:
     Read between the lines to uncover context, implicit impacts, and underlying
     trends that bear on the user's request.
 
+    Be honest about the limits of THIS source: in the `uncertainty` field, note in
+    one short sentence what is thin, unverified, or missing — or leave it empty if
+    the source is solid. This is the reader's guide to how much the facts can bear.
+
     User's request: "{user_query}"
 
     Article Title: {article.title}
@@ -144,7 +148,8 @@ def analysis_node(state: EngineState) -> dict:
             f"Trends: {notes.identified_trends}\n"
             f"    Institutions: {notes.involved_institutions}\n"
             f"    Policy Context: {notes.policy_implications}\n"
-            f"    Hidden Links: {notes.hidden_relationships}"
+            f"    Hidden Links: {notes.hidden_relationships}\n"
+            f"    Known uncertainty: {notes.uncertainty or 'none flagged'}"
         )
     else:
         insights = "(No structured notes were extracted for this source — reason from the raw data below.)"

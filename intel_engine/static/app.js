@@ -53,16 +53,29 @@ const bullets = items => (items && items.length)
 
 // Build one result card from a single source's finished data (`a`). Pure
 // display: takes the notes + brief the server sent back and turns them into HTML.
+//
+// The card enforces the engine's core principle VISUALLY: two clearly separated
+// regions. "From the source" holds the GROUNDED facts the extractor pulled out of
+// the article (cyan — the data/retrieval accent). "Engine synthesis" holds the
+// reasoner's INTERPRETATION (magenta — the cognition accent). The reader can
+// always tell what the source supports from what the model inferred.
 function card(a){
   const el = document.createElement("article");
+  el.id = "src-" + a.index;
   let body;
   if (a.error){
-    body = '<div class="err">⚠ Cognitive engine unavailable for this source<br>'
-         + '<span style="color:var(--dim)">' + esc(a.error) + "</span></div>";
+    body = '<div class="err"><span class="err-mark" aria-hidden="true"></span>'
+         + 'Cognitive engine unavailable for this source'
+         + '<span class="err-detail">' + esc(a.error) + "</span></div>";
   } else {
     const n = a.notes || {};
+    const uncertainty = (n.uncertainty || "").trim();
     body =
-      '<div class="grid">'
+      // ---- Region 1: grounded facts, straight from the source ----
+      '<section class="region grounded">'
+      + '<div class="region-head"><span class="region-name">From the source</span>'
+      + '<span class="region-tag">grounded facts</span></div>'
+      + '<div class="grid">'
       + '<div><h3 class="sect">Identified Trends</h3>' + bullets(n.identified_trends) + "</div>"
       + '<div><h3 class="sect">Key Institutions</h3>' + bullets(n.involved_institutions) + "</div>"
       + '<div><h3 class="sect">Hidden Relationships</h3>' + bullets(n.hidden_relationships) + "</div>"
@@ -70,16 +83,102 @@ function card(a){
       + (n.policy_implications ? "<p>" + esc(n.policy_implications) + "</p>"
                               : '<div class="none">None identified</div>') + "</div>"
       + "</div>"
-      + '<div class="brief"><h3 class="sect">Strategic Intelligence Brief'
-      + '<span class="tag">' + a.seconds + "s</span></h3>" + md(a.analysis) + "</div>";
+      // Honest caveat about how much the facts above can bear (amber = caution).
+      + (uncertainty
+          ? '<div class="uncertainty"><span class="unc-label">Uncertainty</span>'
+            + esc(uncertainty) + "</div>"
+          : "")
+      + "</section>"
+      // ---- Region 2: the model's interpretation, marked as such ----
+      + '<section class="region synthesis">'
+      + '<div class="region-head"><span class="region-name">Engine synthesis</span>'
+      + '<span class="region-tag">model interpretation</span>'
+      + '<span class="tag">' + esc(String(a.seconds)) + "s</span></div>"
+      + '<div class="brief">' + md(a.analysis) + "</div>"
+      + "</section>";
   }
   el.innerHTML =
       '<div class="a-head"><div class="a-idx">SOURCE ' + a.index + "</div>"
     + '<div class="a-title">' + esc(a.title) + "</div>"
     + '<div class="a-meta">' + esc(a.source) + " &middot; " + esc(a.published_at)
-    + ' &middot; <a href="' + esc(a.url) + '" target="_blank" rel="noopener">origin</a></div></div>'
+    + ' &middot; <a href="' + esc(a.url) + '" target="_blank" rel="noopener">origin &#8599;</a></div></div>'
     + '<div class="a-body">' + body + "</div>";
   return el;
+}
+
+// Draw a corpus-level timeline: every analysed source placed on one horizontal
+// time axis by its publish date. Pure inline SVG (viewBox-scaled, no library, no
+// network). It answers "how fresh, and how spread out, is what we read?" at a
+// glance. Sources with an unparseable date cluster at the right, marked hollow.
+const MONTHS = ["Jan","Feb","Mar","Apr","May","Jun","Jul","Aug","Sep","Oct","Nov","Dec"];
+function fmtDate(ms){ const d = new Date(ms); return MONTHS[d.getMonth()] + " " + d.getDate(); }
+
+function renderTimeline(articles){
+  const box = $("timeline");
+  if (!articles || !articles.length){ box.innerHTML = ""; return; }
+
+  // Parse each source's date; keep the ones we could read.
+  const items = articles.map(a => {
+    const t = Date.parse(a.published_at);
+    return { index: a.index, source: a.source || "source",
+             ms: isNaN(t) ? null : t };
+  });
+  const dated = items.filter(i => i.ms !== null).sort((a,b) => a.ms - b.ms);
+  const undated = items.filter(i => i.ms === null);
+  const tMin = dated.length ? dated[0].ms : 0;
+  const tMax = dated.length ? dated[dated.length - 1].ms : 0;
+  const span = tMax - tMin;
+
+  const W = 1000, H = 104, L = 70, R = 930, axisY = 60;
+  // Undated sources get their own band at the right so they never stack on top of
+  // the latest-dated source; dated sources map into the space before that band.
+  const Rd = undated.length ? R - 150 : R;
+  dated.forEach((it, j) => {
+    it.x = span > 0 ? L + (it.ms - tMin) / span * (Rd - L)
+         : (dated.length > 1 ? L + j / (dated.length - 1) * (Rd - L) : (L + Rd) / 2);
+  });
+  undated.forEach((it, j) => {
+    it.x = undated.length > 1 ? (R - 110) + j / (undated.length - 1) * 110 : R - 40;
+  });
+  const ordered = dated.concat(undated);
+
+  let marks = "";
+  ordered.forEach((it, i) => {
+    const x = it.x;
+    const up = i % 2 === 0;                 // alternate labels above / below the axis
+    const labelY = up ? 30 : 90, tickY1 = up ? 38 : 60, tickY2 = up ? 60 : 82;
+    const name = it.source.length > 15 ? it.source.slice(0, 14) + "…" : it.source;
+    const when = it.ms === null ? "date unknown" : fmtDate(it.ms);
+    marks +=
+      '<g class="tl-node" tabindex="0" role="button" data-idx="' + it.index + '">'
+      + '<title>SOURCE ' + it.index + " · " + esc(it.source) + " · " + when + "</title>"
+      + '<line class="tl-conn" x1="' + x + '" y1="' + tickY1 + '" x2="' + x + '" y2="' + tickY2 + '"/>'
+      + '<circle class="tl-dot' + (it.ms === null ? " undated" : "") + '" cx="' + x + '" cy="'
+        + axisY + '" r="5"/>'
+      + '<text class="tl-name" x="' + x + '" y="' + labelY + '">' + esc(name) + "</text>"
+      + '<text class="tl-when" x="' + x + '" y="' + (up ? labelY + 13 : labelY + 13) + '">'
+        + esc(when) + "</text>"
+      + "</g>";
+  });
+
+  const range = dated.length
+    ? (span > 0 ? fmtDate(tMin) + " → " + fmtDate(tMax) : fmtDate(tMin))
+    : "no dated sources";
+  box.innerHTML =
+    '<div class="tl-head"><span class="tl-title">Source timeline</span>'
+    + '<span class="tl-range">' + esc(range) + "</span></div>"
+    + '<svg viewBox="0 0 ' + W + " " + H + '" class="tl-svg" role="img" '
+    + 'aria-label="Timeline of analysed sources by publish date">'
+    + '<line class="tl-axis" x1="' + L + '" y1="' + axisY + '" x2="' + R + '" y2="' + axisY + '"/>'
+    + marks + "</svg>";
+
+  // Click / Enter a node to jump to its result card.
+  box.querySelectorAll(".tl-node").forEach(node => {
+    const go = () => { const c = $("src-" + node.dataset.idx);
+      if (c) c.scrollIntoView({ behavior: "smooth", block: "center" }); };
+    node.addEventListener("click", go);
+    node.addEventListener("keydown", e => { if (e.key === "Enter" || e.key === " ") { e.preventDefault(); go(); } });
+  });
 }
 
 let timer = null;
@@ -114,8 +213,11 @@ function poll(runId){
     // Draw any newly-finished sources. The server appends each source to
     // run.articles as its brief completes, so we only draw the ones we haven't
     // drawn yet — this is what makes results appear one at a time, live.
-    while (rendered < run.articles.length){
-      $("out").appendChild(card(run.articles[rendered++]));
+    if (rendered < run.articles.length){
+      while (rendered < run.articles.length){
+        $("out").appendChild(card(run.articles[rendered++]));
+      }
+      renderTimeline(run.articles);        // refresh the timeline as sources land
     }
 
     const st = $("status");
@@ -145,6 +247,7 @@ function poll(runId){
 $("go").onclick = async () => {
   $("go").disabled = true;                  // stop double-clicks while a run is going
   $("out").innerHTML = "";                  // clear old result cards
+  $("timeline").innerHTML = "";             // clear the old source timeline
   $("plan").innerHTML = "";                 // clear the old "understood as" panel
   delete $("plan").dataset.filled;
   const st = $("status");

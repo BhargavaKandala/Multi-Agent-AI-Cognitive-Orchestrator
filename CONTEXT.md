@@ -68,6 +68,27 @@ Future work attaches at these three seams and nowhere else.
 ## 7. Change Log
 Every structural edit is recorded here. Newest first.
 
+### v0.6 — 2026-08-30 · Structured brief + visual dashboard (Milestone 4)
+Makes the grounding-vs-synthesis boundary visible, and polishes the console.
+- **`uncertainty` field on `ResearchNotes` (`schema.py`, `engine.py`).** One
+  optional field added to the extractor's existing `json_schema` call — no new
+  LLM call, no new failure surface. The reasoner prompt is also told the flagged
+  uncertainty so the synthesis is aware of it.
+- **Two-region result card (`static/app.js`, `styles.css`).** Each card now
+  separates **"From the source" (grounded facts**, cyan) from **"Engine synthesis"
+  (model interpretation**, magenta), with the amber uncertainty caveat between.
+  This displays the boundary that already exists in the pipeline (extractor =
+  facts, reasoner = synthesis) rather than adding a second structured call.
+- **Source timeline (`static/app.js`).** Zero-dependency inline SVG placing every
+  analysed source on one time axis by publish date; undated sources get a
+  right-hand band so they never collide; click a node to jump to its card.
+- **Polish pass.** One shared inset-accent language (replaced the thick 3px
+  side-borders on the status line and plan box), themed browser surfaces
+  (scrollbar/selection/focus/caret), and `prefers-reduced-motion` support.
+- No new dependency, no provider change; default stays fully local (`llama3-cpu`).
+  `api.py` version → 0.6. Design spec:
+  `docs/superpowers/specs/2026-08-30-structured-brief-dashboard-design.md`.
+
 ### v0.5 — 2026-08-18 · Local-first, dataset-centric (mentor-directed)
 Shift from an API-calling app toward a local-first, dataset-centric engine.
 - **Local models per role (`engine.py`).** `get_llm()` → `get_llm(role)` with two

@@ -59,6 +59,17 @@ class ResearchNotes(BaseModel):
     involved_institutions: List[str] = Field(description="Recurring or key institutions, organisations or actors.")
     policy_implications: Optional[str] = Field(description="Any direct or underlying policy changes or impacts.")
     hidden_relationships: List[str] = Field(description="Connections to broader events or recurring themes not stated outright.")
+    # Honest self-assessment from the step that reads the source directly: what is
+    # thin, unverified, or missing. Surfaced in the UI so the reader can tell how
+    # much weight the grounded facts can bear. Optional — the model may omit it.
+    uncertainty: Optional[str] = Field(
+        default=None,
+        description=(
+            "One short, honest sentence on what is unclear, thin, or unverified "
+            "in this source — gaps a careful analyst would flag. Empty if the "
+            "source is solid and complete."
+        ),
+    )
 
 
 # 3. LangGraph Shared State — carried through the cognitive graph.
