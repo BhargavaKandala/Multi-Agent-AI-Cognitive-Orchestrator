@@ -58,11 +58,16 @@ class DataPipeline:
 
     # -- Public entry point --------------------------------------------------
 
-    def fetch_news(self, queries, page_size=5):
+    def fetch_news(self, queries, page_size=5, enrich=True):
         """Fetch fresh, deduplicated articles for a list of concrete queries.
 
         Queries come from the cognitive planner. Google News is queried first
         (fresher), NewsAPI second. Collection stops at `page_size` unique items.
+
+        `enrich` controls the (network-heavy) full-text step. It is left ON for
+        callers that use the result directly, but the API turns it OFF so the
+        relevance gate can screen on the cheap RSS snippet first — then only the
+        on-topic survivors pay the full-text cost (see `enrich()` below).
         """
         if isinstance(queries, str):
             queries = [queries]
@@ -85,8 +90,16 @@ class DataPipeline:
                 self.seen_titles.add(title_key)
                 collected.append(art)
                 if len(collected) >= page_size:   # got enough — stop early
-                    return self._enrich(collected)
-        return self._enrich(collected)
+                    return self.enrich(collected) if enrich else collected
+        return self.enrich(collected) if enrich else collected
+
+    def enrich(self, articles: list[ProcessedArticle]) -> list[ProcessedArticle]:
+        """Public full-text upgrade — call this on the articles you will keep.
+
+        Split out of `fetch_news` so the API can gate on cheap snippets first and
+        fetch full bodies only for the sources that survive the relevance gate.
+        """
+        return self._enrich(articles)
 
     # -- Full-text enrichment (Step 2, depth) --------------------------------
 

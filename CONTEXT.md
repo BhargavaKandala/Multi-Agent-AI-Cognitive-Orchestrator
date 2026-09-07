@@ -68,6 +68,25 @@ Future work attaches at these three seams and nowhere else.
 ## 7. Change Log
 Every structural edit is recorded here. Newest first.
 
+### v0.7 — 2026-09-07 · Deterministic relevance gate (Step 2.5)
+Stops off-topic articles from reaching the engine — the fix for the
+"semiconductor query → Nepal-floods article" failure.
+- **New `relevance.py`.** Scores each retrieved article against the search plan's
+  signal terms (title match full weight, body match reduced), keeps those at/above
+  a tunable threshold (`RELEVANCE_MIN`, default 0.30), caps survivors at `count`,
+  and never zero-outs a run (keeps the best if none clear the bar). Fully
+  deterministic — no LLM call, no new failure surface.
+- **`pipeline.py`.** `fetch_news(..., enrich=False)` + a public `enrich()` split so
+  the gate screens on the cheap RSS snippet first; only the on-topic survivors pay
+  the full-text fetch cost.
+- **`api.py`.** Over-fetches `count + RELEVANCE_OVERFETCH` (default +3) candidates,
+  runs the gate between retrieval and cognition, and publishes a `relevance` report
+  to the run so the UI can show it. Version → 0.7.
+- **Console (`static/*`).** New "Relevance gate" panel (green kept / red dropped,
+  per-source score bars, matched terms, "screened N → kept K" summary); v0.7 badge.
+- Verified: unit test drops a 0.00-scoring off-topic source and never zero-outs;
+  live CPU run screened 4 → kept 1, only the survivor reached cognition.
+
 ### v0.6 — 2026-08-30 · Structured brief + visual dashboard (Milestone 4)
 Makes the grounding-vs-synthesis boundary visible, and polishes the console.
 - **`uncertainty` field on `ResearchNotes` (`schema.py`, `engine.py`).** One

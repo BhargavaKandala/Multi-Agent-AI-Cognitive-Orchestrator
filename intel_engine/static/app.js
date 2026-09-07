@@ -181,6 +181,35 @@ function renderTimeline(articles){
   });
 }
 
+// Show the deterministic relevance gate at work: which retrieved sources were
+// kept as on-topic and which were dropped before analysis, with each source's
+// score and the plan terms it matched. This makes the "stop analysing off-topic
+// articles" step visible rather than silent — the reader can see the engine
+// reject a loosely-related result instead of wasting a cognition cycle on it.
+function renderScreen(rel){
+  const box = $("screen");
+  if (!rel || !rel.items || !rel.items.length){ box.innerHTML = ""; return; }
+  const terms = (rel.signal_terms || []).map(t => '<span class="chip">' + esc(t) + "</span>").join(" ");
+  const rows = rel.items.map(it => {
+    const pct = Math.round((it.score || 0) * 100);
+    const matched = (it.matched && it.matched.length) ? it.matched.join(", ") : "no signal terms";
+    return '<div class="scr-row ' + (it.kept ? "keep" : "drop") + '">'
+      + '<span class="scr-mark" aria-hidden="true">' + (it.kept ? "✓" : "✕") + "</span>"
+      + '<span class="scr-src">' + esc(it.source || "source") + "</span>"
+      + '<span class="scr-title">' + esc(it.title || "") + "</span>"
+      + '<span class="scr-bar"><span class="scr-fill" style="width:' + pct + '%"></span></span>'
+      + '<span class="scr-score">' + pct + "%</span>"
+      + '<span class="scr-matched" title="matched plan terms">' + esc(matched) + "</span>"
+      + "</div>";
+  }).join("");
+  box.innerHTML =
+    '<div class="scr-head"><span class="scr-title-main">Relevance gate</span>'
+    + '<span class="scr-sum">screened ' + rel.evaluated + " · kept <b>" + rel.kept
+    + "</b> · dropped " + rel.dropped + " · threshold " + Math.round(rel.threshold * 100) + "%</span></div>"
+    + (terms ? '<div class="scr-terms"><span class="plabel">On-topic if it matches</span>' + terms + "</div>" : "")
+    + '<div class="scr-list">' + rows + "</div>";
+}
+
 let timer = null;
 
 function stop(){ if(timer){clearInterval(timer); timer=null;} $("go").disabled = false; }
@@ -208,6 +237,13 @@ function poll(runId){
                           + '<span class="chip">forecast · next steps</span></div>' : "")
         + "</div>";
       $("plan").dataset.filled = "1";
+    }
+
+    // Once retrieval + screening is done, show which sources the relevance gate
+    // kept vs dropped (drawn once, when the report first arrives).
+    if (run.relevance && !$("screen").dataset.filled){
+      renderScreen(run.relevance);
+      $("screen").dataset.filled = "1";
     }
 
     // Draw any newly-finished sources. The server appends each source to
@@ -248,6 +284,8 @@ $("go").onclick = async () => {
   $("go").disabled = true;                  // stop double-clicks while a run is going
   $("out").innerHTML = "";                  // clear old result cards
   $("timeline").innerHTML = "";             // clear the old source timeline
+  $("screen").innerHTML = "";               // clear the old relevance-gate panel
+  delete $("screen").dataset.filled;
   $("plan").innerHTML = "";                 // clear the old "understood as" panel
   delete $("plan").dataset.filled;
   const st = $("status");

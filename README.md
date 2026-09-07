@@ -200,7 +200,7 @@ Because the cognitive layer is model-agnostic, switching to a different provider
 
 Recorded honestly, with the intended fix.
 
-- **Retrieval relevance.** Full article bodies are now fetched (v0.5), so the cognitive layer reasons over real content. Relevance is still keyword-level, though — the engine can pick a loosely-related article; a deterministic relevance gate is the next retrieval upgrade.
+- **Retrieval relevance.** Full article bodies are fetched (v0.5) and a deterministic **relevance gate** (v0.7) now scores every retrieved article against the search plan and drops the clearly off-topic ones *before* full-text fetch and cognition — the fix for the "semiconductor query → Nepal-floods article" failure. It is lexical (title + snippet term coverage), so a semantic/embedding upgrade using the already-present `nomic-embed-text` remains a future refinement for synonym-level matches.
 - **No true social feeds yet.** "Immediate" today means fresh news, not X/Reddit chatter. The multi-source retriever is built so a social adapter is a drop-in addition in `pipeline.py`.
 - **No verification layer.** Analysis is grounded in the retrieved source, but claims are not independently fact-checked. A Verifier node is the planned addition, and the graph is structured to accept one.
 - **In-memory run store.** Runs are held in a process-local dictionary and do not survive a restart.
@@ -209,7 +209,7 @@ Recorded honestly, with the intended fix.
 
 ## Roadmap
 
-1. ~~Full-text retrieval~~ (done, v0.5) + deterministic relevance gate (Steps 1-2)
+1. ~~Full-text retrieval~~ (done, v0.5) + ~~deterministic relevance gate~~ (done, v0.7 — Steps 1-2)
 2. ~~Local-first / on-prem model layer~~ (done, v0.5); fine-tune on the collected dataset
 3. ~~Structured brief + visual dashboard~~ (done, v0.6 — facts-vs-synthesis, uncertainty note, source timeline)
 4. Cyclic Researcher ↔ Critic loop

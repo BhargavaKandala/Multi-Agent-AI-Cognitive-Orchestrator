@@ -169,6 +169,41 @@ li::marker{color:var(--cyan)}
 .tl-node:hover .tl-dot,.tl-node:focus-visible .tl-dot{r:7;fill:var(--cyan)}
 .tl-node:hover .tl-name,.tl-node:focus-visible .tl-name{fill:var(--cyan)}
 .tl-node:focus-visible{outline:none}
+/* ---- Relevance gate (which sources were kept vs dropped before analysis) ---- */
+#screen:empty{display:none}
+#screen{border:1px solid var(--line);box-shadow:inset 2px 0 var(--green);
+  border-radius:8px;background:var(--panel-2);padding:13px 17px;margin-bottom:20px;
+  animation:in .35s var(--ease)}
+.scr-head{display:flex;align-items:baseline;justify-content:space-between;
+  gap:12px;flex-wrap:wrap;margin-bottom:9px}
+.scr-title-main{font-family:var(--mono);font-size:11px;letter-spacing:.11em;
+  text-transform:uppercase;color:var(--green)}
+.scr-sum{font-family:var(--mono);font-size:11.5px;color:var(--dim)}
+.scr-sum b{color:var(--ink)}
+.scr-terms{font-family:var(--mono);font-size:12px;color:var(--muted);
+  margin-bottom:11px;padding-bottom:11px;border-bottom:1px solid var(--line)}
+.scr-terms .plabel{min-width:auto;margin-right:8px}
+/* One row per retrieved source: mark · source · headline · score bar · matches */
+.scr-row{display:grid;
+  grid-template-columns:16px 108px minmax(0,1fr) 82px 40px;
+  align-items:center;gap:10px;padding:6px 0;font-size:13px}
+.scr-row + .scr-row{border-top:1px solid #172130}
+.scr-mark{font-family:var(--mono);font-weight:700;text-align:center}
+.scr-row.keep .scr-mark{color:var(--green)}
+.scr-row.drop .scr-mark{color:var(--red)}
+.scr-src{font-family:var(--mono);font-size:11.5px;color:var(--muted);
+  white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.scr-title{color:var(--ink);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.scr-row.drop .scr-title{color:var(--dim)}
+.scr-bar{height:6px;border-radius:3px;background:var(--bg);
+  border:1px solid var(--line);overflow:hidden}
+.scr-fill{display:block;height:100%;background:var(--green);
+  transition:width .4s var(--ease)}
+.scr-row.drop .scr-fill{background:var(--red);opacity:.7}
+.scr-score{font-family:var(--mono);font-size:11.5px;color:var(--muted);text-align:right}
+.scr-matched{grid-column:2 / -1;font-family:var(--mono);font-size:10.5px;
+  color:var(--dim);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+
 footer{text-align:center;color:var(--dim);font-family:var(--mono);
        font-size:11.5px;margin-top:34px}
 footer a{color:var(--dim)}

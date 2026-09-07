@@ -12,6 +12,7 @@ article, so the console can render the engine's progress live rather than
 freezing for the ~40s per-article cognition.
 """
 
+import os
 import threading
 import time
 import uuid
@@ -26,7 +27,12 @@ from pipeline import DataPipeline
 from engine import research_engine, active_models, REASONER_MODEL
 from query_planner import plan_search
 from schema import ProcessedArticle
+import relevance
 import store
+
+# How many extra candidates to retrieve beyond `count` so the relevance gate has
+# room to drop off-topic sources and still deliver `count` on-topic ones.
+RELEVANCE_OVERFETCH = int(os.getenv("RELEVANCE_OVERFETCH", "3"))
 
 STATIC_DIR = Path(__file__).parent / "static"
 
@@ -37,7 +43,7 @@ app = FastAPI(
         "Deterministic data pipeline (Steps 1-2) feeding a LangGraph "
         "cognitive engine (Steps 3-4)."
     ),
-    version="0.6",
+    version="0.7",
 )
 
 # Serve the split-out console assets (styles.css, app.js) referenced by
@@ -140,10 +146,27 @@ def _execute(run_id: str, query: str, count: int):
     # Steps 1 & 2 — deterministic retrieval and preprocessing, driven by the
     # plan's concrete queries. A fresh pipeline per run so its dedup memory does
     # not suppress results on a repeated query.
+    #
+    # Retrieval over-fetches a few extra candidates and skips full-text
+    # enrichment; the relevance gate (Step 2.5) then screens on the cheap RSS
+    # snippet, and only the on-topic survivors get their full body fetched. This
+    # both fixes the "off-topic article reaches the engine" failure and avoids
+    # paying the full-text cost for sources we are about to drop.
     try:
         pipeline = DataPipeline()
         t0 = time.perf_counter()
-        articles = pipeline.fetch_news(plan.search_queries, page_size=count)
+        candidates = pipeline.fetch_news(
+            plan.search_queries, page_size=count + RELEVANCE_OVERFETCH, enrich=False
+        )
+        if candidates:
+            kept, rel_report = relevance.filter_relevant(candidates, plan, keep=count)
+            articles = pipeline.enrich(kept)   # full-text only the on-topic winners
+            _publish(run_id, relevance=rel_report,
+                     stage=(f"Screened {rel_report['evaluated']} sources → "
+                            f"kept {rel_report['kept']} on-topic, "
+                            f"dropped {rel_report['dropped']}"))
+        else:
+            articles = []
         fetch_ms = (time.perf_counter() - t0) * 1000
     except Exception as exc:
         _publish(run_id, status="error", stage="Retrieval failed",
@@ -258,6 +281,7 @@ def start_run(request: RunRequest):
             "status": "running",
             "stage": "Initialising cognitive engine",
             "plan": None,
+            "relevance": None,
             "total": None,
             "fetch_ms": None,
             "elapsed": None,
