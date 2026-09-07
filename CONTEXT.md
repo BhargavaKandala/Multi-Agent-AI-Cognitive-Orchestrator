@@ -68,6 +68,21 @@ Future work attaches at these three seams and nowhere else.
 ## 7. Change Log
 Every structural edit is recorded here. Newest first.
 
+### v0.7.1 — 2026-09-07 · CPU performance tuning (parameterization)
+Speed lever for a responsive live demo — configuration only, no weight change.
+- **Decode cap (`engine.py`).** `REASONER_MAX_TOKENS` (default 512, → Ollama
+  `num_predict`) bounds the free-form brief; CPU generation time is ~linear in
+  output tokens, so this bounds worst-case run time. `EXTRACTOR_MAX_TOKENS`
+  stays 0 (uncapped) so structured JSON is never truncated. Both env-tunable.
+  Verified: a normal brief completes cleanly at ~199 words, well under the cap.
+- **Startup warm-up (`api.py`, `engine.warm_up`).** Background model pre-load at
+  boot so the first query isn't slowed by a cold Ollama load. Best-effort.
+- **`/api/health`** now reports the decode caps in effect.
+- **`.env.example`** documents the caps + the operator-level `OLLAMA_KEEP_ALIVE`
+  (the OpenAI endpoint ignores a per-request `keep_alive`, so residency is a
+  daemon env: `setx OLLAMA_KEEP_ALIVE 30m`). `num_ctx 4096` / `num_thread 8`
+  are already correct and left unchanged.
+
 ### v0.7 — 2026-09-07 · Deterministic relevance gate (Step 2.5)
 Stops off-topic articles from reaching the engine — the fix for the
 "semiconductor query → Nepal-floods article" failure.

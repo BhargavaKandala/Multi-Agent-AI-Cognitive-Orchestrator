@@ -25,6 +25,15 @@ load_dotenv()
 
 LLM_TEMPERATURE = float(os.getenv("LLM_TEMPERATURE", "0.2"))
 
+# Decode cap (maps to Ollama's num_predict via the OpenAI `max_tokens` field).
+# This is the single biggest CPU speed lever: on a local model, generation time is
+# roughly linear in the number of output tokens, so bounding the brief bounds the
+# worst-case run time. The reasoner (free-form prose that can ramble) is capped;
+# the extractor is left uncapped by default (0) so its structured JSON is never
+# truncated mid-object. Both are tunable in .env — no code change.
+REASONER_MAX_TOKENS = int(os.getenv("REASONER_MAX_TOKENS", "512"))
+EXTRACTOR_MAX_TOKENS = int(os.getenv("EXTRACTOR_MAX_TOKENS", "0"))
+
 # Local Ollama server (OpenAI wire-compatible). One daemon, many models.
 OLLAMA_BASE_URL = os.getenv("OLLAMA_BASE_URL", "http://localhost:11434/v1")
 
@@ -47,14 +56,20 @@ REASONER_FALLBACK_MODEL = os.getenv("REASONER_FALLBACK_MODEL",
 SARVAM_BASE_URL = os.getenv("SARVAM_BASE_URL", "https://api.sarvam.ai/v1")
 
 
-def _build_chat(provider: str, model: str):
-    """Construct a chat model for one provider. Everything is ChatOpenAI."""
+def _build_chat(provider: str, model: str, max_tokens: int = 0):
+    """Construct a chat model for one provider. Everything is ChatOpenAI.
+
+    `max_tokens` (>0) caps the response length — for Ollama this becomes
+    num_predict, the main CPU speed lever. 0 leaves it uncapped.
+    """
     from langchain_openai import ChatOpenAI
+
+    extra = {"max_tokens": max_tokens} if max_tokens and max_tokens > 0 else {}
 
     if provider == "ollama":
         # Local server. api_key is required by the client but never checked.
         return ChatOpenAI(model=model, temperature=LLM_TEMPERATURE,
-                          api_key="ollama", base_url=OLLAMA_BASE_URL)
+                          api_key="ollama", base_url=OLLAMA_BASE_URL, **extra)
     if provider == "sarvam":
         api_key = os.getenv("SARVAM_API_KEY")
         if not api_key:
@@ -63,15 +78,15 @@ def _build_chat(provider: str, model: str):
                 "(get one at https://dashboard.sarvam.ai)."
             )
         return ChatOpenAI(model=model, temperature=LLM_TEMPERATURE,
-                          api_key=api_key, base_url=SARVAM_BASE_URL)
+                          api_key=api_key, base_url=SARVAM_BASE_URL, **extra)
     raise ValueError(f"Unsupported provider {provider!r}. Use 'ollama' or 'sarvam'.")
 
 
 def get_llm(role: str = "reasoner"):
     """Return the chat model configured for a task role ('extractor'/'reasoner')."""
     if role == "extractor":
-        return _build_chat(EXTRACTOR_PROVIDER, EXTRACTOR_MODEL)
-    return _build_chat(REASONER_PROVIDER, REASONER_MODEL)
+        return _build_chat(EXTRACTOR_PROVIDER, EXTRACTOR_MODEL, EXTRACTOR_MAX_TOKENS)
+    return _build_chat(REASONER_PROVIDER, REASONER_MODEL, REASONER_MAX_TOKENS)
 
 
 def active_models() -> dict:
@@ -80,7 +95,25 @@ def active_models() -> dict:
         "extractor": f"{EXTRACTOR_PROVIDER}:{EXTRACTOR_MODEL}",
         "reasoner": f"{REASONER_PROVIDER}:{REASONER_MODEL}",
         "reasoner_fallback": f"{REASONER_FALLBACK_PROVIDER}:{REASONER_FALLBACK_MODEL}",
+        # Decode caps in effect (CPU speed lever); 0 = uncapped.
+        "reasoner_max_tokens": REASONER_MAX_TOKENS,
+        "extractor_max_tokens": EXTRACTOR_MAX_TOKENS,
     }
+
+
+def warm_up() -> bool:
+    """Load the local model into RAM ahead of the first real query.
+
+    A cold Ollama model load adds several seconds to the first request. Calling
+    this at server start (in the background) hides that latency so a live demo's
+    first run is not the slowest. Best-effort: any failure (e.g. Ollama not up
+    yet) is swallowed — the model simply loads lazily on the first real call.
+    """
+    try:
+        extractor_llm.invoke("ready")
+        return True
+    except Exception:
+        return False
 
 
 # Build the two role models once at import time.
@@ -93,7 +126,8 @@ def _reason_invoke(prompt):
     try:
         return reasoner_llm.invoke(prompt)
     except Exception:
-        fallback = _build_chat(REASONER_FALLBACK_PROVIDER, REASONER_FALLBACK_MODEL)
+        fallback = _build_chat(REASONER_FALLBACK_PROVIDER, REASONER_FALLBACK_MODEL,
+                               REASONER_MAX_TOKENS)
         return fallback.invoke(prompt)
 
 

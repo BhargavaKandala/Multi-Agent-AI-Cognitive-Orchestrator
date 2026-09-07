@@ -24,7 +24,7 @@ from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field
 
 from pipeline import DataPipeline
-from engine import research_engine, active_models, REASONER_MODEL
+from engine import research_engine, active_models, warm_up, REASONER_MODEL
 from query_planner import plan_search
 from schema import ProcessedArticle
 import relevance
@@ -43,7 +43,7 @@ app = FastAPI(
         "Deterministic data pipeline (Steps 1-2) feeding a LangGraph "
         "cognitive engine (Steps 3-4)."
     ),
-    version="0.7",
+    version="0.7.1",
 )
 
 # Serve the split-out console assets (styles.css, app.js) referenced by
@@ -255,6 +255,16 @@ def _explain(exc: Exception) -> str:
 # ---------------------------------------------------------------------------
 # Routes
 # ---------------------------------------------------------------------------
+
+@app.on_event("startup")
+def _warm_up_on_start():
+    """Pre-load the local model at boot (background) so the first query isn't cold.
+
+    Runs in a daemon thread so server start never blocks on model loading, and is
+    best-effort — if Ollama isn't up yet the model just loads on first use.
+    """
+    threading.Thread(target=warm_up, daemon=True).start()
+
 
 @app.get("/api/health", tags=["system"])
 def health():

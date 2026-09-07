@@ -23,7 +23,7 @@ analysing off-topic sources), (b) make it **fast enough to demo on CPU**, and
 | # | Item | Why it matters | Model change? | Est. |
 |---|------|----------------|---------------|------|
 | 1 | ✅ **Relevance gate** (done, v0.7) | Stops the "semiconductor query → floods article" failure. Deterministic keyword score on the RSS snippet, before full-text + analysis. Shipped in `relevance.py` with a live UI panel. | No (embedding upgrade via `nomic-embed-text` deferred) | ~~1–2 d~~ done |
-| 2 | **CPU performance tuning** | Makes a live demo responsive. Parameterization only. | No | 1–2 d |
+| 2 | ✅ **CPU performance tuning** (done, v0.7.1) | Makes a live demo responsive. Parameterization only — `REASONER_MAX_TOKENS` decode cap + startup warm-up + `OLLAMA_KEEP_ALIVE` guidance. | No | ~~1–2 d~~ done |
 | 3 | **Self-critique loop** | The "script → agent" upgrade; best demo moment. Critic node grades the brief, routes back on failure. | Uses local model (adds 1 CPU call/source) | 3–4 d |
 | 4 | **Cross-source synthesis + citations** | One consolidated brief over all sources, each claim tagged `[Source N]`. | Uses local model (1 extra call/run) | 3–4 d |
 | 5 | **Hardening + dashboard delight pass + demo dry-run** | Empty/error states, final motion polish (genjutsu), docs, rehearsal. | No | 2–3 d |
