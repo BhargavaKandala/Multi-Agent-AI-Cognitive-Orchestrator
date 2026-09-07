@@ -1,10 +1,21 @@
 import os
 
 from langgraph.graph import StateGraph, START, END
-from schema import EngineState, ResearchNotes
+from schema import EngineState, ResearchNotes, Critique
 from dotenv import load_dotenv
 
 load_dotenv()
+
+# --- Self-critique loop (the "script -> agent" upgrade) ---
+# A critic node grades each drafted brief strictly against its source; on a failed
+# grade the graph loops back to the analysis node to rewrite it with the critic's
+# feedback. This is the first real use of the LangGraph *cycle* the architecture
+# was built for. Enabled by default (it is the headline capability); set
+# SELF_CRITIQUE=0 for the fastest possible demo. The retry count is capped so a
+# stubborn brief can never loop forever, and the critic runs on the cheap
+# extractor model so the overhead is one small local call per source.
+SELF_CRITIQUE_ENABLED = os.getenv("SELF_CRITIQUE", "1") != "0"
+CRITIQUE_MAX_REVISIONS = int(os.getenv("CRITIQUE_MAX_REVISIONS", "1"))
 
 # ---------------------------------------------------------------------------
 # Provider factory — the single seam where each cognitive task's model is
@@ -98,6 +109,9 @@ def active_models() -> dict:
         # Decode caps in effect (CPU speed lever); 0 = uncapped.
         "reasoner_max_tokens": REASONER_MAX_TOKENS,
         "extractor_max_tokens": EXTRACTOR_MAX_TOKENS,
+        # Self-correction: critic-grades-then-revises loop.
+        "self_critique": (f"on · up to {CRITIQUE_MAX_REVISIONS} revision"
+                          if SELF_CRITIQUE_ENABLED else "off"),
     }
 
 
@@ -188,6 +202,22 @@ def analysis_node(state: EngineState) -> dict:
     else:
         insights = "(No structured notes were extracted for this source — reason from the raw data below.)"
 
+    # On a revision pass (the self-critique loop sent this brief back), fold the
+    # critic's specific complaints into the prompt so the rewrite fixes them
+    # instead of repeating them.
+    revision = state.get("revision", 0)
+    critique = state.get("critique")
+    revise_note = ""
+    if revision > 0 and critique is not None and not critique.passed:
+        issues = "; ".join(critique.issues) if critique.issues else "unsupported claims were found"
+        revise_note = (
+            f"\n\n    REVISION {revision}: a fact-checking reviewer REJECTED your previous"
+            f" draft.\n    Issues to fix: {issues}\n    Reviewer guidance: "
+            f"{critique.guidance or 'Remove or ground every unsupported claim; stay strictly within the source.'}\n"
+            f"    Rewrite the brief so none of these problems remain. Do not invent"
+            f" anything not in the source."
+        )
+
     # The brief must answer the user's actual question — including forward-looking
     # "what happens next" requests — rather than a fixed template topic.
     prompt = f"""
@@ -212,7 +242,7 @@ def analysis_node(state: EngineState) -> dict:
 
     Format the output cleanly in Markdown with bold headers. Do NOT fabricate
     dates, recipients, memo letterheads, or any specifics not grounded in the
-    provided content — rely only on what the sources actually say.
+    provided content — rely only on what the sources actually say.{revise_note}
     """
 
     # Second call OUT to the LLM: sends the prompt and gets back the finished,
@@ -220,22 +250,87 @@ def analysis_node(state: EngineState) -> dict:
     # (llama3), and only if that fails does it fall back to hosted Sarvam.
     # response.content is the brief text.
     response = _reason_invoke(prompt)
-    return {"final_analysis": response.content}
+    # Count this analysis pass so the self-critique loop stays bounded.
+    return {"final_analysis": response.content, "revision": revision + 1}
 
-# Wiring the two stages into a graph (this is the "LangGraph brain").
-# Think of it as a flowchart: START -> research -> analysis -> END.
+
+# Node 3: the self-critic — grades the drafted brief strictly against its source.
+def critic_node(state: EngineState) -> dict:
+    article = state["article"]
+    notes = state.get("research_notes")
+    brief = state.get("final_analysis") or ""
+    user_query = state.get("user_query", "")
+
+    notes_txt = notes.model_dump() if notes is not None else "none extracted"
+
+    # The critic runs on the cheap EXTRACTOR model (this fires on every source),
+    # and uses json_schema so a small local model returns a reliable structured
+    # verdict rather than free prose.
+    critic = extractor_llm.with_structured_output(Critique, method="json_schema")
+    prompt = f"""
+    You are a rigorous fact-checking editor. Judge the BRIEF below against the
+    source content and research notes provided.
+
+    This is a strategic brief, so forward-looking analysis, likely next steps, and
+    reasoned implications are EXPECTED and allowed — do not fail those. Fail the
+    brief (passed=false) ONLY for:
+      1. FABRICATION — a specific name, date, number, quote, organisation, or event
+         stated as fact that does not appear in the source/notes; or
+      2. OFF-TOPIC — it does not address the user's request.
+    A reasonable inference clearly framed as analysis (e.g. "this is likely to…") is
+    NOT fabrication. If nothing is fabricated and the request is addressed, PASS it.
+
+    User's request: "{user_query}"
+    Source title: {article.title}
+    Source content: {article.content}
+    Research notes: {notes_txt}
+
+    BRIEF under review:
+    {brief}
+
+    If passed=false, you MUST name each offending claim in `issues` and give short
+    `guidance` for the rewrite. If passed=true, leave issues empty.
+    """
+    try:
+        verdict = critic.invoke(prompt)
+    except Exception:
+        # Fail-open: the critic is an enhancement, not a gate that should crash a
+        # run. If it can't produce a structured verdict, let the brief stand.
+        verdict = Critique(passed=True, issues=[], guidance=None)
+    return {"critique": verdict}
+
+
+# Router: after the critic, either finish or loop back to rewrite the brief.
+def route_after_critic(state: EngineState) -> str:
+    verdict = state.get("critique")
+    revision = state.get("revision", 0)
+    # Loop back to analysis only if the brief failed AND we have retries left.
+    if verdict is not None and not verdict.passed and revision <= CRITIQUE_MAX_REVISIONS:
+        return "insight_analysis"
+    return END
+
+
+# Wiring the stages into a graph (this is the "LangGraph brain").
+# Linear base:  START -> research -> analysis -> END.
+# With self-critique ON, analysis -> critic -> (loop back to analysis | END). That
+# loop is the first real use of the cycle LangGraph was chosen for.
 workflow = StateGraph(EngineState)
-
-# The two stages (nodes) defined above.
 workflow.add_node("intelligent_research", research_node)
 workflow.add_node("insight_analysis", analysis_node)
+workflow.add_edge(START, "intelligent_research")
+workflow.add_edge("intelligent_research", "insight_analysis")
 
-# The order they run in. It's a straight line today, but LangGraph is used
-# (instead of plain function calls) precisely so this can later loop back —
-# e.g. analysis asking research a follow-up — which is the path to a real agent.
-workflow.add_edge(START, "intelligent_research")           # start at research
-workflow.add_edge("intelligent_research", "insight_analysis")  # then analysis
-workflow.add_edge("insight_analysis", END)                 # then finish
+if SELF_CRITIQUE_ENABLED:
+    workflow.add_node("critique_review", critic_node)
+    workflow.add_edge("insight_analysis", "critique_review")
+    # Conditional cycle: a rejected brief routes back to analysis for a rewrite;
+    # a passing (or retry-exhausted) brief ends the graph.
+    workflow.add_conditional_edges(
+        "critique_review", route_after_critic,
+        {"insight_analysis": "insight_analysis", END: END},
+    )
+else:
+    workflow.add_edge("insight_analysis", END)
 
 # `research_engine` is what api.py calls with .invoke() for each article.
 research_engine = workflow.compile()

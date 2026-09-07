@@ -72,12 +72,45 @@ class ResearchNotes(BaseModel):
     )
 
 
-# 3. LangGraph Shared State — carried through the cognitive graph.
+# 3. Critique — the self-critic's structured verdict on a drafted brief.
+# This is what turns the pipeline into a self-correcting agent: a critic node
+# grades the brief strictly against the source, and on a failure the graph loops
+# back to rewrite it. Field names are plain so a small local model fills them
+# reliably under json_schema.
+class Critique(BaseModel):
+    passed: bool = Field(
+        description=(
+            "True ONLY if every claim in the brief is supported by the source and "
+            "research notes (no fabricated names, dates, numbers or events) AND the "
+            "brief addresses the user's request. Otherwise false."
+        )
+    )
+    issues: List[str] = Field(
+        default_factory=list,
+        description=(
+            "Specific problems found: each unsupported/fabricated claim, or a way "
+            "the brief fails to answer the request. Empty if it passed."
+        ),
+    )
+    guidance: Optional[str] = Field(
+        default=None,
+        description=(
+            "One or two concrete instructions for rewriting the brief to fix the "
+            "issues. Empty if it passed."
+        ),
+    )
+
+
+# 4. LangGraph Shared State — carried through the cognitive graph.
 # `user_query` keeps the original request in scope so every node stays on the
 # actual topic and can honour a forecast request, rather than analysing in a
-# vacuum.
+# vacuum. `critique` and `revision` support the self-correction cycle: the critic
+# writes its verdict into `critique`, and `revision` counts analysis passes so the
+# loop is bounded.
 class EngineState(TypedDict):
     user_query: str
     article: ProcessedArticle
     research_notes: Optional[ResearchNotes]
     final_analysis: Optional[str]
+    critique: Optional[Critique]
+    revision: int

@@ -142,6 +142,20 @@ li::marker{color:var(--cyan)}
 .brief strong{color:#fff}
 .tag{margin-left:auto;font-family:var(--mono);font-size:11px;color:var(--dim);font-weight:400}
 
+/* Self-review: the engine grading its own brief (the critic→analysis cycle). */
+.review{font-family:var(--mono);font-size:10.5px;letter-spacing:.04em;
+  padding:2px 9px;border-radius:999px;border:1px solid var(--line);white-space:nowrap}
+.review.rv-pass{color:var(--green);border-color:#1c3a2a}
+.review.rv-flag{color:var(--amber);border-color:#3a2f10}
+/* What the critic flagged when it rejected a brief (caught fabrication). */
+.crit{margin-top:14px;padding:10px 13px;border-radius:7px;background:var(--amber-tint);
+  border:1px solid #3a2f10;color:#e9d9a8;font-size:13px;line-height:1.5}
+.crit-label{display:block;font-family:var(--mono);font-size:10px;letter-spacing:.1em;
+  text-transform:uppercase;color:var(--amber);margin-bottom:6px}
+.crit ul{margin:0;padding-left:16px}
+.crit li{margin-bottom:4px}
+.crit-guide{margin-top:7px;color:var(--muted);font-size:12px;font-style:italic}
+
 .err{margin:18px 20px;padding:14px 16px;border-radius:8px;
   background:var(--amber-tint);border:1px solid #3a2f10;
   color:var(--amber);font-family:var(--mono);font-size:13px}

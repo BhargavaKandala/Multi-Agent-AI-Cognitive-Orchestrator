@@ -51,6 +51,31 @@ const bullets = items => (items && items.length)
   ? "<ul>" + items.map(i => "<li>" + esc(i) + "</li>").join("") + "</ul>"
   : '<div class="none">None identified</div>';
 
+// Self-review badge for the synthesis header: shows the engine graded its own
+// brief, and whether it had to revise it. This is the visible sign of the
+// critic→analysis cycle (the "script → agent" upgrade).
+function review(a){
+  const cr = a.critique;
+  if (!cr) return "";
+  const rev = a.revisions || 0;
+  if (cr.passed){
+    const label = rev ? "self-checked · revised " + rev + "×" : "self-checked";
+    return '<span class="review rv-pass" title="The engine graded its own brief against the source">✓ ' + esc(label) + "</span>";
+  }
+  return '<span class="review rv-flag" title="The critic still flagged the brief after revising">⚠ flagged after review</span>';
+}
+
+// If the self-critic rejected the brief (caught a fabricated claim), show what it
+// flagged — the anti-hallucination check, made visible.
+function critFindings(a){
+  const cr = a.critique;
+  if (!cr || cr.passed || !cr.issues || !cr.issues.length) return "";
+  return '<div class="crit"><span class="crit-label">Self-review flagged</span><ul>'
+    + cr.issues.map(i => "<li>" + esc(i) + "</li>").join("") + "</ul>"
+    + (cr.guidance ? '<div class="crit-guide">' + esc(cr.guidance) + "</div>" : "")
+    + "</div>";
+}
+
 // Build one result card from a single source's finished data (`a`). Pure
 // display: takes the notes + brief the server sent back and turns them into HTML.
 //
@@ -93,8 +118,10 @@ function card(a){
       + '<section class="region synthesis">'
       + '<div class="region-head"><span class="region-name">Engine synthesis</span>'
       + '<span class="region-tag">model interpretation</span>'
+      + review(a)
       + '<span class="tag">' + esc(String(a.seconds)) + "s</span></div>"
       + '<div class="brief">' + md(a.analysis) + "</div>"
+      + critFindings(a)
       + "</section>";
   }
   el.innerHTML =

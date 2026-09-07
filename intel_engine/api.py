@@ -43,7 +43,7 @@ app = FastAPI(
         "Deterministic data pipeline (Steps 1-2) feeding a LangGraph "
         "cognitive engine (Steps 3-4)."
     ),
-    version="0.7.2",
+    version="0.8",
 )
 
 # Serve the split-out console assets (styles.css, app.js) referenced by
@@ -209,6 +209,8 @@ def _execute(run_id: str, query: str, count: int):
             "published_at": article.published_at,
             "notes": None,
             "analysis": None,
+            "critique": None,                  # self-critic's verdict on the brief
+            "revisions": 0,                    # how many times the critic sent it back
             "seconds": None,
             "error": None,
         }
@@ -223,10 +225,17 @@ def _execute(run_id: str, query: str, count: int):
                 "article": article,         # the one source being analysed now
                 "research_notes": None,     # filled by the research stage
                 "final_analysis": None,     # filled by the analysis stage
+                "critique": None,           # filled by the self-critic
+                "revision": 0,              # analysis-pass counter (bounds the loop)
             })
             notes = output["research_notes"]
             record["notes"] = notes.model_dump() if notes else None
             record["analysis"] = screen_output(output["final_analysis"] or "")
+            # Self-critique results, for the console to show the agent checking itself.
+            critique = output.get("critique")
+            record["critique"] = critique.model_dump() if critique else None
+            # revision counts analysis passes (>=1); revisions = passes beyond the first.
+            record["revisions"] = max(output.get("revision", 1) - 1, 0)
             # Persist the analysed source to the dataset, linked by doc_id.
             store.save_finding(run_id, article.doc_id, record["notes"],
                                record["analysis"], REASONER_MODEL)

@@ -68,6 +68,31 @@ Future work attaches at these three seams and nowhere else.
 ## 7. Change Log
 Every structural edit is recorded here. Newest first.
 
+### v0.8 — 2026-09-07 · Self-critique loop (script → agent)
+The engine now checks its own work — the first real use of the LangGraph *cycle*.
+- **New critic node (`engine.py`, `Critique` in `schema.py`).** After the brief is
+  drafted, a critic grades it strictly against the source. It targets **fabrication**
+  (a specific name/date/number/quote/event stated as fact but absent from the
+  source) and **off-topic** answers — while explicitly *allowing* reasoned
+  forward-looking analysis, so it doesn't punish the brief for doing its job. Runs
+  on the cheap extractor model via `json_schema`.
+- **The cycle.** `analysis → critic → (loop back to analysis | END)`. On a failed
+  grade the graph routes back to the analysis node, which folds the critic's
+  specific complaints into the prompt and rewrites the brief. Bounded by
+  `revision` count + `CRITIQUE_MAX_REVISIONS` (default 1), and gated by
+  `SELF_CRITIQUE` (default on). Fail-open if the critic errors.
+- **Design choice:** the critic reviews the *brief*, so the loop returns to
+  *analysis* (re-synthesise with feedback), not to research — re-reading the same
+  article would only reproduce the same notes.
+- **Console.** Synthesis header shows a `✓ self-checked` / `↻ revised N×` /
+  `⚠ flagged` badge; a rejected brief shows a "Self-review flagged" callout naming
+  the caught claim + rewrite guidance. `/api/health` reports the critique setting.
+- Verified: real cycle run performs a revision; critic passes a grounded brief and
+  fails a fabricated one (fake date + $40B TSMC deal + headcount), naming the exact
+  invented claim. Cost note: adds a critic call per source (+ a rewrite only on
+  failure), so CPU runs are slower — the hosted-brief switch or `SELF_CRITIQUE=0`
+  keeps a live demo snappy.
+
 ### v0.7.2 — 2026-09-07 · Relevance-gate scoring + display fix
 Fixes two issues seen when retrieval returns same-relevance results (every row
 showing an identical 33%, and same-score rows coloured differently).

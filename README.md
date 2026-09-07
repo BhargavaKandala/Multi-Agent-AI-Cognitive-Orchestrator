@@ -51,7 +51,7 @@ The system enforces a strict boundary between deterministic data handling and no
 | 3 · Intelligent Research | Cognitive | Read between the lines into structured `ResearchNotes` |
 | 4 · Analysis | Cognitive | Synthesise what happened, why it matters, what follows |
 
-Steps 3 and 4 are LangGraph nodes sharing a typed `EngineState`. The graph is linear today and deliberately built to become cyclic — a Researcher/Critic loop is the designed path to a full multi-agent system.
+Steps 3 and 4 are LangGraph nodes sharing a typed `EngineState`. As of **v0.8** the graph is **cyclic**: a critic node grades the drafted brief and, when it catches a fabricated claim, loops back to the analysis node to rewrite it — the self-correction step that turns the pipeline into a genuine agent. This is the foundation for the full multi-agent decomposition.
 
 ### Why LangGraph rather than MapReduce
 
@@ -212,8 +212,8 @@ Recorded honestly, with the intended fix.
 1. ~~Full-text retrieval~~ (done, v0.5) + ~~deterministic relevance gate~~ (done, v0.7 — Steps 1-2)
 2. ~~Local-first / on-prem model layer~~ (done, v0.5); fine-tune on the collected dataset
 3. ~~Structured brief + visual dashboard~~ (done, v0.6 — facts-vs-synthesis, uncertainty note, source timeline)
-4. Cyclic Researcher ↔ Critic loop
-5. Full multi-agent decomposition: Retriever · Researcher · Verifier · Analyst · Critic
+4. ~~Cyclic Researcher ↔ Critic loop~~ (done, v0.8 — self-critique: critic grades the brief, loops back to rewrite on caught fabrication)
+5. Cross-source synthesis + citations; then full multi-agent decomposition: Retriever · Researcher · Verifier · Analyst · Critic
 
 ---
 
