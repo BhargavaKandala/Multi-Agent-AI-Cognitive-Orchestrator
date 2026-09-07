@@ -186,27 +186,48 @@ function renderTimeline(articles){
 // score and the plan terms it matched. This makes the "stop analysing off-topic
 // articles" step visible rather than silent — the reader can see the engine
 // reject a loosely-related result instead of wasting a cognition cycle on it.
+// Each row carries one of four honest states so no two identical situations get
+// different colours: analysed (kept for cognition), spare (on-topic but beyond the
+// requested source count), fallback (kept only because nothing cleared the bar —
+// low confidence), dropped (below threshold, off-topic).
+const SCR_STATE = {
+  analysed: { cls: "s-analysed", mark: "✓", label: "analysed" },
+  spare:    { cls: "s-spare",    mark: "○", label: "on-topic · spare" },
+  fallback: { cls: "s-fallback", mark: "⚠", label: "best available" },
+  dropped:  { cls: "s-dropped",  mark: "✕", label: "off-topic" },
+};
+
 function renderScreen(rel){
   const box = $("screen");
   if (!rel || !rel.items || !rel.items.length){ box.innerHTML = ""; return; }
   const terms = (rel.signal_terms || []).map(t => '<span class="chip">' + esc(t) + "</span>").join(" ");
   const rows = rel.items.map(it => {
+    const st = SCR_STATE[it.status] || SCR_STATE.dropped;
     const pct = Math.round((it.score || 0) * 100);
     const matched = (it.matched && it.matched.length) ? it.matched.join(", ") : "no signal terms";
-    return '<div class="scr-row ' + (it.kept ? "keep" : "drop") + '">'
-      + '<span class="scr-mark" aria-hidden="true">' + (it.kept ? "✓" : "✕") + "</span>"
+    return '<div class="scr-row ' + st.cls + '">'
+      + '<span class="scr-mark" aria-hidden="true">' + st.mark + "</span>"
       + '<span class="scr-src">' + esc(it.source || "source") + "</span>"
       + '<span class="scr-title">' + esc(it.title || "") + "</span>"
       + '<span class="scr-bar"><span class="scr-fill" style="width:' + pct + '%"></span></span>'
       + '<span class="scr-score">' + pct + "%</span>"
-      + '<span class="scr-matched" title="matched plan terms">' + esc(matched) + "</span>"
+      + '<span class="scr-state">' + st.label + "</span>"
+      + '<span class="scr-matched" title="matched plan terms">matched: ' + esc(matched) + "</span>"
       + "</div>";
   }).join("");
+  // Summary reflects the real outcome. Flag the fallback case honestly so a green
+  // row at a low score is explained rather than looking arbitrary.
+  const sum = rel.fallback
+    ? "screened " + rel.evaluated + " · <b>none cleared the bar</b> — kept best "
+      + rel.analysed + " (low confidence)"
+    : "screened " + rel.evaluated + " · analysing <b>" + rel.analysed + "</b>"
+      + (rel.spare ? " · " + rel.spare + " spare" : "")
+      + " · dropped " + rel.dropped;
   box.innerHTML =
     '<div class="scr-head"><span class="scr-title-main">Relevance gate</span>'
-    + '<span class="scr-sum">screened ' + rel.evaluated + " · kept <b>" + rel.kept
-    + "</b> · dropped " + rel.dropped + " · threshold " + Math.round(rel.threshold * 100) + "%</span></div>"
-    + (terms ? '<div class="scr-terms"><span class="plabel">On-topic if it matches</span>' + terms + "</div>" : "")
+    + '<span class="scr-sum">' + sum + " · threshold " + Math.round(rel.threshold * 100) + "%</span></div>"
+    + (terms ? '<div class="scr-terms"><span class="plabel">Weighted plan terms</span>' + terms
+        + '<span class="scr-note">common terms count less</span></div>' : "")
     + '<div class="scr-list">' + rows + "</div>";
 }
 

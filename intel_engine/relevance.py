@@ -12,6 +12,11 @@ Two deliberate design choices:
   * It is BEST-EFFORT and never zero-outs a run: if no article clears the bar it
     keeps the best-scoring one(s), so there is always something to analyse.
 
+Scoring is specificity-aware: a term that appears in *every* retrieved candidate
+(e.g. the location "india" for an India query) discriminates poorly, so it is
+down-weighted; distinctive terms (e.g. "semiconductor") carry the weight. This is
+why four India-only headlines no longer all collapse to an identical score.
+
 It runs on the cheap RSS snippet (title + description), so the expensive
 full-text fetch and cognition only ever run on the sources that survive.
 """
@@ -22,8 +27,7 @@ import re
 from schema import ProcessedArticle, SearchPlan
 
 # Minimum score (0-1) an article must reach to be considered on-topic. Tunable
-# via .env without a code change. 0.30 keeps anything with a solid headline or
-# strong body match and drops sources that share no signal terms at all.
+# via .env without a code change.
 RELEVANCE_MIN = float(os.getenv("RELEVANCE_MIN", "0.30"))
 
 # Generic filler that carries no topic signal. Stripped from the search plan so a
@@ -41,9 +45,19 @@ _FILLER = {
 _WORD_RE = re.compile(r"[a-z0-9]+")
 
 
+def _stem(w: str) -> str:
+    """Crude singular/plural fold so 'semiconductors' and 'semiconductor' unify.
+
+    Only trims a trailing 's' on longer words; short words (e.g. 'us', 'gas') are
+    left alone. Matching against article text stays substring-based, so trimming
+    the *signal* term is enough to catch both forms.
+    """
+    return w[:-1] if len(w) > 4 and w.endswith("s") else w
+
+
 def _terms(text: str) -> set[str]:
-    """Reduce a phrase to its discriminating lowercase terms (>=3 chars, no filler)."""
-    return {w for w in _WORD_RE.findall((text or "").lower())
+    """Reduce a phrase to its discriminating, stemmed terms (>=3 chars, no filler)."""
+    return {_stem(w) for w in _WORD_RE.findall((text or "").lower())
             if len(w) >= 3 and w not in _FILLER}
 
 
@@ -61,28 +75,55 @@ def plan_signal_terms(plan: SearchPlan) -> set[str]:
     return signal
 
 
-def score_article(article: ProcessedArticle, signal: set[str]) -> tuple[float, list[str]]:
+def _specificity(articles: list[ProcessedArticle], signal: set[str]) -> dict[str, float]:
+    """Weight each signal term by how well it discriminates within this candidate set.
+
+    A term present in almost every candidate (the query's common denominator, e.g.
+    the country name) tells us little about which article is most on-topic, so it
+    gets a low weight; a term present in only a few candidates is highly
+    distinctive and gets ~full weight. Weight lands in [0.3, 1.0] — never zero, so
+    a term always counts for something.
+    """
+    n = len(articles) or 1
+    weights: dict[str, float] = {}
+    for term in signal:
+        df = sum(1 for a in articles
+                 if term in (a.title + " " + (a.content or "")).lower())
+        weights[term] = 1.0 - 0.7 * (df / n)      # in all -> 0.3, in one of many -> ~1.0
+    return weights
+
+
+def score_article(
+    article: ProcessedArticle,
+    signal: set[str],
+    spec: dict[str, float] | None = None,
+) -> tuple[float, list[str]]:
     """Score one article 0-1 on how well it covers the plan's signal terms.
 
-    A term found in the TITLE counts full weight (headlines are the strongest
-    relevance signal); a term found only in the body counts less. The score is
-    the summed weight over the number of signal terms, capped at 1.0. Returns the
-    score and the list of terms that matched, for display/observability.
+    A term in the TITLE counts full weight (headlines are the strongest relevance
+    signal); a term only in the body counts less. Each term's contribution is
+    scaled by its specificity weight (`spec`), so matching a distinctive term is
+    worth more than matching one every candidate shares. The score is normalised
+    by the best possible (every term matched in-title), so it stays in [0, 1].
+    Returns the score and the matched terms, for display/observability.
     """
     if not signal:
-        return 1.0, []          # nothing to judge against — treat as relevant
+        return 1.0, []                 # nothing to judge against — treat as relevant
+    spec = spec or {t: 1.0 for t in signal}
     title = (article.title or "").lower()
     body = (article.content or "").lower()
-    weight = 0.0
+    got = 0.0
     matched: list[str] = []
     for term in signal:
+        w = spec.get(term, 1.0)
         if term in title:
-            weight += 1.0
+            got += 1.0 * w
             matched.append(term)
         elif term in body:
-            weight += 0.6       # a body-only hit is weaker than a headline hit
+            got += 0.6 * w             # a body-only hit is weaker than a headline hit
             matched.append(term)
-    return min(weight / len(signal), 1.0), matched
+    best_possible = sum(spec.get(t, 1.0) for t in signal) or 1.0
+    return min(got / best_possible, 1.0), matched
 
 
 def filter_relevant(
@@ -93,43 +134,63 @@ def filter_relevant(
     min_score: float | None = None,
     keep_at_least: int = 1,
 ) -> tuple[list[ProcessedArticle], dict]:
-    """Screen retrieved articles down to the on-topic ones.
+    """Screen retrieved articles down to the on-topic ones to analyse.
 
-    Scores every article, keeps those at/above `min_score` (highest first), and
-    caps the survivors at `keep`. If nothing clears the bar, keeps the top
-    `keep_at_least` so a run is never left with zero sources.
+    Each article gets one of four honest states, so the UI never shows two
+    identical situations in different colours:
+      * ``analysed`` — cleared the bar and within the requested source count.
+      * ``spare``    — cleared the bar but beyond the source count (on-topic,
+                        simply not needed for this run).
+      * ``fallback`` — kept only because *nothing* cleared the bar; the best of a
+                        weak set, flagged as low-confidence.
+      * ``dropped``  — below the bar (off-topic).
 
-    Returns (kept_articles, report). `report` is a small JSON-safe summary the UI
-    can render to make the screening step visible ("screened N → kept K").
+    Returns (articles_to_analyse, report). ``report`` is a JSON-safe summary the
+    UI renders. Only the ``analysed`` articles are returned for cognition.
     """
     threshold = RELEVANCE_MIN if min_score is None else min_score
     signal = plan_signal_terms(plan)
+    spec = _specificity(articles, signal)
 
-    scored = [(art, *score_article(art, signal)) for art in articles]
+    scored = [(art, *score_article(art, signal, spec)) for art in articles]
     scored.sort(key=lambda t: t[1], reverse=True)          # best score first
 
     passed = [t for t in scored if t[1] >= threshold]
-    if not passed:                                         # never zero-out a run
-        passed = scored[:keep_at_least]
-    if keep is not None:
-        passed = passed[:keep]
+    fallback = not passed
+    if fallback:
+        analysed = scored[:keep_at_least]                  # never zero-out a run
+        spare: list = []
+    else:
+        analysed = passed[:keep] if keep is not None else passed
+        spare = passed[len(analysed):]
 
-    kept_ids = {id(t[0]) for t in passed}
+    analysed_ids = {id(t[0]) for t in analysed}
+    spare_ids = {id(t[0]) for t in spare}
+
+    def _status(art) -> str:
+        if id(art) in analysed_ids:
+            return "fallback" if fallback else "analysed"
+        if id(art) in spare_ids:
+            return "spare"
+        return "dropped"
+
     report = {
         "threshold": round(threshold, 2),
         "signal_terms": sorted(signal),
         "evaluated": len(articles),
-        "kept": len(passed),
-        "dropped": len(articles) - len(passed),
+        "analysed": len(analysed),
+        "spare": len(spare),
+        "dropped": sum(1 for (a, _s, _m) in scored if _status(a) == "dropped"),
+        "fallback": fallback,
         "items": [
             {
                 "title": art.title,
                 "source": art.source,
                 "score": round(score, 2),
                 "matched": matched,
-                "kept": id(art) in kept_ids,
+                "status": _status(art),
             }
             for (art, score, matched) in scored
         ],
     }
-    return [t[0] for t in passed], report
+    return [t[0] for t in analysed], report

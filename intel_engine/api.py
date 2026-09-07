@@ -43,7 +43,7 @@ app = FastAPI(
         "Deterministic data pipeline (Steps 1-2) feeding a LangGraph "
         "cognitive engine (Steps 3-4)."
     ),
-    version="0.7.1",
+    version="0.7.2",
 )
 
 # Serve the split-out console assets (styles.css, app.js) referenced by
@@ -163,8 +163,8 @@ def _execute(run_id: str, query: str, count: int):
             articles = pipeline.enrich(kept)   # full-text only the on-topic winners
             _publish(run_id, relevance=rel_report,
                      stage=(f"Screened {rel_report['evaluated']} sources → "
-                            f"kept {rel_report['kept']} on-topic, "
-                            f"dropped {rel_report['dropped']}"))
+                            f"analysing {rel_report['analysed']} on-topic, "
+                            f"dropped {rel_report['dropped']} off-topic"))
         else:
             articles = []
         fetch_ms = (time.perf_counter() - t0) * 1000

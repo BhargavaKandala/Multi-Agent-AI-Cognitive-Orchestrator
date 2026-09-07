@@ -68,6 +68,25 @@ Future work attaches at these three seams and nowhere else.
 ## 7. Change Log
 Every structural edit is recorded here. Newest first.
 
+### v0.7.2 — 2026-09-07 · Relevance-gate scoring + display fix
+Fixes two issues seen when retrieval returns same-relevance results (every row
+showing an identical 33%, and same-score rows coloured differently).
+- **Specificity weighting (`relevance.py`).** Signal terms shared by *most*
+  retrieved candidates (e.g. the location "india" for an India query) are
+  down-weighted (weight in [0.3, 1.0] by document frequency across the set), so a
+  location-only match reads as weak (~13%) instead of a misleading 33%; distinctive
+  terms carry the score. Plus light singular/plural stemming so
+  "semiconductor"/"semiconductors" unify.
+- **Four honest states.** Each row is now `analysed` (green ✓, kept for cognition),
+  `spare` (cyan ○, on-topic but beyond the source count), `fallback` (amber ⚠, kept
+  only because nothing cleared the bar — low confidence), or `dropped` (red ✕,
+  off-topic). No two identical situations get different colours; the earlier
+  red/green-at-same-score confusion (a keep-cap tiebreak drawn as a rejection) is
+  gone. `api.py`/`app.js`/`styles.css` updated for the new report shape.
+- Verified: unit tests for the exact failing run (four India-only headlines →
+  all weak + fallback), a genuine match (semiconductor 89% analysed, Nepal 0%
+  dropped), and the spare state; UI renders all four states distinctly.
+
 ### v0.7.1 — 2026-09-07 · CPU performance tuning (parameterization)
 Speed lever for a responsive live demo — configuration only, no weight change.
 - **Decode cap (`engine.py`).** `REASONER_MAX_TOKENS` (default 512, → Ollama
