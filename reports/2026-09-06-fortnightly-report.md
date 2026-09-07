@@ -92,11 +92,22 @@ extraction stays local and free. That is the recommended configuration for a
 
 ### 2.6 Latest — since this reporting period (7 Sep)
 
-The top pending item below (the **relevance gate**) has **already been completed
-and verified** as of 7 September (v0.7): retrieved articles are now scored
-against the search plan and off-topic ones are dropped *before* any analysis —
-the direct fix for the loosely-related-article finding in §2.3. Included here so
-the picture is current; the detailed write-up is in the change log.
+Included so the picture is fully current; the first two pending items below are
+**already complete and verified** as of 7 September, both entirely on CPU.
+
+- **Relevance gate (v0.7).** Retrieved articles are now scored against the search
+  plan and off-topic ones are dropped *before* any analysis — the direct fix for
+  the loosely-related-article finding in §2.3. It scores on the cheap headline so
+  the expensive full-text + reasoning only ever run on sources that pass, and the
+  console shows, per source, what was kept vs. dropped and why. Scoring weights
+  distinctive terms over common ones (e.g. "semiconductor" over "India") so the
+  judgement is honest even when results share a location.
+- **CPU performance tuning (v0.7.1).** Parameterization only — a cap on the
+  brief's length (the main CPU speed lever, since generation time grows with
+  output length) plus a model warm-up at start so the first query isn't slowed by
+  a cold load. Verified a normal brief still completes cleanly under the cap.
+
+The next pending item (self-critique loop) is now in progress.
 
 ---
 
@@ -110,11 +121,13 @@ the picture is current; the detailed write-up is in the change log.
 | M4 · Structured brief + visual dashboard | ✅ Done (this period) |
 | **Core cognitive loop** | **✅ Feature-complete** |
 | Relevance gate (accuracy) | ✅ Done (7 Sep, v0.7 — see §2.6) |
-| Agent upgrade (self-critique, cross-source) | ⏳ Next phase |
-| Hardening + demo readiness | ⏳ Next phase |
+| CPU performance tuning | ✅ Done (7 Sep, v0.7.1 — see §2.6) |
+| Self-critique loop | 🔄 In progress |
+| Cross-source synthesis; hardening + demo readiness | ⏳ Next phase |
 
 Repository is private; no secrets or datasets are tracked. Each milestone is a
-committed, verified checkpoint (v0.6 dashboard, v0.7 relevance gate).
+committed, verified checkpoint (v0.6 dashboard → v0.7 relevance gate → v0.7.1
+CPU tuning → v0.7.2 scoring fix).
 
 ---
 
@@ -125,14 +138,13 @@ The core engine is done; what remains turns it from a working pipeline into a
 entirely on CPU** — see the companion `COMPLETION_PLAN.md` for the day-level
 schedule. In priority order:
 
-1. **Relevance gate** (deterministic) — drop off-topic articles before analysis.
-   Cheap, high-visibility, no model change. *~1–2 days.*
-2. **CPU performance tuning** (parameterization, not fine-tuning) — cap output
-   length, keep the model resident, right-size context so a live demo is
-   responsive. *~1–2 days.*
-3. **Self-critique loop** — a critic step that grades the brief and sends it back
-   when a claim is unsupported. This is the "script → agent" upgrade and the most
-   impressive live-demo moment. *~3–4 days.*
+1. ✅ **Relevance gate** (done, v0.7) — drops off-topic articles before analysis.
+   Cheap, high-visibility, no model change.
+2. ✅ **CPU performance tuning** (done, v0.7.1) — output-length cap + model
+   warm-up so a live demo stays responsive. Parameterization, not fine-tuning.
+3. 🔄 **Self-critique loop** *(in progress)* — a critic step that grades the brief
+   and sends it back when a claim is unsupported. This is the "script → agent"
+   upgrade and the most impressive live-demo moment. *~3–4 days.*
 4. **Cross-source synthesis + citations** — one consolidated brief across all
    sources, each claim tagged to its source. *~3–4 days.*
 5. **Hardening + final dashboard delight pass + demo dry-run.** *~2–3 days.*
