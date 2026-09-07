@@ -43,7 +43,7 @@ app = FastAPI(
         "Deterministic data pipeline (Steps 1-2) feeding a LangGraph "
         "cognitive engine (Steps 3-4)."
     ),
-    version="0.8",
+    version="0.8.1",
 )
 
 # Serve the split-out console assets (styles.css, app.js) referenced by

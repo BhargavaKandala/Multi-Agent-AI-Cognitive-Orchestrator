@@ -44,6 +44,9 @@ LLM_TEMPERATURE = float(os.getenv("LLM_TEMPERATURE", "0.2"))
 # truncated mid-object. Both are tunable in .env — no code change.
 REASONER_MAX_TOKENS = int(os.getenv("REASONER_MAX_TOKENS", "512"))
 EXTRACTOR_MAX_TOKENS = int(os.getenv("EXTRACTOR_MAX_TOKENS", "0"))
+# The critic emits a short structured verdict, so a cap keeps it snappy without
+# risking truncation of a long answer.
+CRITIC_MAX_TOKENS = int(os.getenv("CRITIC_MAX_TOKENS", "400"))
 
 # Local Ollama server (OpenAI wire-compatible). One daemon, many models.
 OLLAMA_BASE_URL = os.getenv("OLLAMA_BASE_URL", "http://localhost:11434/v1")
@@ -57,6 +60,13 @@ EXTRACTOR_PROVIDER = os.getenv("EXTRACTOR_PROVIDER", "ollama")
 EXTRACTOR_MODEL = os.getenv("EXTRACTOR_MODEL", "llama3")
 REASONER_PROVIDER = os.getenv("REASONER_PROVIDER", "ollama")
 REASONER_MODEL = os.getenv("REASONER_MODEL", "llama3")
+
+# The CRITIC is a third role. It fires once per source (plus on each retry), so
+# putting it on a small fast model is a big CPU speed lever. It defaults to the
+# extractor's model, so pointing the extractor at a 3B model moves the critic too;
+# override CRITIC_MODEL alone if you want the critic on a different model.
+CRITIC_PROVIDER = os.getenv("CRITIC_PROVIDER", EXTRACTOR_PROVIDER)
+CRITIC_MODEL = os.getenv("CRITIC_MODEL", EXTRACTOR_MODEL)
 
 # Hosted fallback for the reasoner — used ONLY if the local reasoner call raises.
 REASONER_FALLBACK_PROVIDER = os.getenv("REASONER_FALLBACK_PROVIDER", "sarvam")
@@ -94,9 +104,11 @@ def _build_chat(provider: str, model: str, max_tokens: int = 0):
 
 
 def get_llm(role: str = "reasoner"):
-    """Return the chat model configured for a task role ('extractor'/'reasoner')."""
+    """Return the chat model configured for a task role ('extractor'/'critic'/'reasoner')."""
     if role == "extractor":
         return _build_chat(EXTRACTOR_PROVIDER, EXTRACTOR_MODEL, EXTRACTOR_MAX_TOKENS)
+    if role == "critic":
+        return _build_chat(CRITIC_PROVIDER, CRITIC_MODEL, CRITIC_MAX_TOKENS)
     return _build_chat(REASONER_PROVIDER, REASONER_MODEL, REASONER_MAX_TOKENS)
 
 
@@ -104,6 +116,7 @@ def active_models() -> dict:
     """What /api/health reports — proves which local models are wired in."""
     return {
         "extractor": f"{EXTRACTOR_PROVIDER}:{EXTRACTOR_MODEL}",
+        "critic": f"{CRITIC_PROVIDER}:{CRITIC_MODEL}",
         "reasoner": f"{REASONER_PROVIDER}:{REASONER_MODEL}",
         "reasoner_fallback": f"{REASONER_FALLBACK_PROVIDER}:{REASONER_FALLBACK_MODEL}",
         # Decode caps in effect (CPU speed lever); 0 = uncapped.
@@ -130,8 +143,9 @@ def warm_up() -> bool:
         return False
 
 
-# Build the two role models once at import time.
+# Build the role models once at import time.
 extractor_llm = get_llm("extractor")
+critic_llm = get_llm("critic")
 reasoner_llm = get_llm("reasoner")
 
 
@@ -263,10 +277,10 @@ def critic_node(state: EngineState) -> dict:
 
     notes_txt = notes.model_dump() if notes is not None else "none extracted"
 
-    # The critic runs on the cheap EXTRACTOR model (this fires on every source),
+    # The critic runs on its own (small, fast) model — it fires on every source —
     # and uses json_schema so a small local model returns a reliable structured
     # verdict rather than free prose.
-    critic = extractor_llm.with_structured_output(Critique, method="json_schema")
+    critic = critic_llm.with_structured_output(Critique, method="json_schema")
     prompt = f"""
     You are a rigorous fact-checking editor. Judge the BRIEF below against the
     source content and research notes provided.
@@ -277,8 +291,14 @@ def critic_node(state: EngineState) -> dict:
       1. FABRICATION — a specific name, date, number, quote, organisation, or event
          stated as fact that does not appear in the source/notes; or
       2. OFF-TOPIC — it does not address the user's request.
-    A reasonable inference clearly framed as analysis (e.g. "this is likely to…") is
-    NOT fabrication. If nothing is fabricated and the request is addressed, PASS it.
+
+    Judge predictions and analysis leniently; judge concrete facts strictly.
+    ALLOWED (do NOT flag): "chipmakers may evaluate India fabs", "this is likely to
+      intensify competition", "the policy could attract investment" — these are
+      hedged analysis, not claims of fact.
+    FAIL (flag): "On 3 March 2026, Modi and TSMC signed a $40bn deal for 3 fabs" when
+      the source never says this — invented date, party, number and event.
+    If nothing is fabricated and the request is addressed, PASS it (passed=true).
 
     User's request: "{user_query}"
     Source title: {article.title}

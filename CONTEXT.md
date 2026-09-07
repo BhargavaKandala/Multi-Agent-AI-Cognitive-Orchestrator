@@ -68,6 +68,24 @@ Future work attaches at these three seams and nowhere else.
 ## 7. Change Log
 Every structural edit is recorded here. Newest first.
 
+### v0.8.1 — 2026-09-07 · Speed: split-model roles (~2× faster on CPU)
+A 5-source run was ~14–15 min; this roughly halves it, still fully CPU-local.
+- **Critic is now its own role (`engine.py`, `get_llm("critic")`, `CRITIC_MODEL`).**
+  It defaults to the extractor's model but is overridable, so the frequent
+  extraction can move to a small model while the critic stays reliable.
+- **Model split (runtime `.env`):** the extractor (query planning + research
+  notes) runs on a small **`llama3.2-3b-cpu`** (3B, CPU-pinned) — valid structured
+  notes in ~10s vs ~30s on the 8B — while the **critic and reasoner stay on the 8B
+  `llama3-cpu`**. The 3B was tested for the critic and rejected: it over-flags
+  legitimate forward-looking analysis as fabrication, which would trigger wasteful
+  rewrites. Critic prompt also hardened with explicit allowed/flag examples.
+- **Trims:** `REASONER_MAX_TOKENS=384` (shorter brief) and `FULLTEXT_CHARS=1400`
+  (less input per call). `CRITIC_MAX_TOKENS=400` default added.
+- **Measured:** a full single-source cycle (3B notes + 8B brief + 8B critic, no
+  revision) now ~78s, brief still ~200 words and passing review. `/api/health`
+  reports all three role models. Fast-demo profile documented in `.env.example`
+  (incl. the hosted-brief switch for an instant demo).
+
 ### v0.8 — 2026-09-07 · Self-critique loop (script → agent)
 The engine now checks its own work — the first real use of the LangGraph *cycle*.
 - **New critic node (`engine.py`, `Critique` in `schema.py`).** After the brief is
