@@ -213,7 +213,8 @@ Recorded honestly, with the intended fix.
 2. ~~Local-first / on-prem model layer~~ (done, v0.5); fine-tune on the collected dataset
 3. ~~Structured brief + visual dashboard~~ (done, v0.6 — facts-vs-synthesis, uncertainty note, source timeline)
 4. ~~Cyclic Researcher ↔ Critic loop~~ (done, v0.8 — self-critique: critic grades the brief, loops back to rewrite on caught fabrication)
-5. Cross-source synthesis + citations; then full multi-agent decomposition: Retriever · Researcher · Verifier · Analyst · Critic
+5. ~~Cross-source synthesis + citations~~ (done, v0.9 — one consolidated brief over all sources, every claim tagged `[Source N]` and click-traceable)
+6. Full multi-agent decomposition: Retriever · Researcher · Verifier · Analyst · Critic
 
 ---
 

@@ -354,3 +354,61 @@ else:
 
 # `research_engine` is what api.py calls with .invoke() for each article.
 research_engine = workflow.compile()
+
+
+# ---------------------------------------------------------------------------
+# Cross-source synthesis (run-level) — one consolidated, cited brief over ALL
+# analysed sources. The per-source graph above handles one article at a time;
+# this operates on their combined output to answer the user's request as a whole,
+# tagging every claim with the source it came from ([Source N]) so the brief stays
+# traceable. Runs once per run, on the reasoner model.
+# ---------------------------------------------------------------------------
+
+def synthesize_across_sources(user_query: str, sources: list[dict]) -> str:
+    """Consolidate per-source findings into a single cited cross-source brief.
+
+    `sources` is the list of finished per-source records (index, title, source,
+    notes dict, analysis text). Returns Markdown with inline [Source N] citations.
+    Best-effort: on any model failure it returns "" and the per-source briefs stand.
+    """
+    if not sources:
+        return ""
+
+    blocks = []
+    for s in sources:
+        n = s.get("notes") or {}
+        blocks.append(
+            f"[Source {s['index']}] {s.get('title', '')} — {s.get('source', '')}\n"
+            f"  Trends: {n.get('identified_trends')}\n"
+            f"  Institutions: {n.get('involved_institutions')}\n"
+            f"  Policy: {n.get('policy_implications')}\n"
+            f"  Hidden links: {n.get('hidden_relationships')}\n"
+            f"  Per-source brief: {(s.get('analysis') or '')[:600]}"
+        )
+    corpus = "\n\n".join(blocks)
+
+    prompt = f"""
+    You are a senior intelligence analyst. Consolidate the per-source findings
+    below into ONE cross-source brief that directly answers the user's request.
+
+    CITATION RULE: every factual claim must cite the source it came from using the
+    bracket tag shown, e.g. [Source 1]. Where multiple sources support a point,
+    cite them all, e.g. [Source 1][Source 3]. Do not state a fact without a citation.
+    Do NOT introduce anything not present in the findings below, and do not invent
+    source numbers that are not listed.
+
+    User's request: "{user_query}"
+
+    Per-source findings:
+    {corpus}
+
+    Write under 250 words, in Markdown with these bold sections:
+    **Bottom line** — the single most important takeaway across sources.
+    **Key findings** — the corroborated points, each with citations.
+    **Tensions or gaps** — where sources disagree, or what is missing/unverified.
+    **Outlook** — likely next steps (clearly framed as analysis).
+    """
+    try:
+        return _reason_invoke(prompt).content
+    except Exception:
+        return ""

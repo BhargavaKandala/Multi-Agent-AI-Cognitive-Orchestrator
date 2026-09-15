@@ -28,6 +28,9 @@ function md(text){
   for (let raw of (text || "").split("\n")){
     const line = raw.trim();
     if (!line){ if(list){out.push("</ul>");list=false;} continue; }
+    // Setext underline (==== / ----) or a horizontal rule: the heading above it
+    // has already been emitted, so the rule line itself is noise. Drop it.
+    if (/^[=_]{3,}$/.test(line) || /^-{3,}$/.test(line)) continue;
     const bold = s => esc(s).replace(/\*\*(.+?)\*\*/g, "<strong>$1</strong>");
     if (/^#{1,6}\s/.test(line)){
       if(list){out.push("</ul>");list=false;}
@@ -258,6 +261,30 @@ function renderScreen(rel){
     + '<div class="scr-list">' + rows + "</div>";
 }
 
+// Consolidated cross-source brief: one answer synthesised from every analysed
+// source, with inline [Source N] citations. Citations are turned into clickable
+// chips that jump to the matching source card, so every claim stays traceable.
+function renderSynthesis(text){
+  const box = $("synthesis");
+  if (!text){ box.innerHTML = ""; return; }
+  // Linkify [Source N] AFTER markdown rendering, on the HTML string. A unique
+  // placeholder avoids the citation being mangled by the markdown pass.
+  const marked = text.replace(/\[\s*Source\s*(\d+)\s*\]/gi, "@@CITE$1@@");
+  const html = md(marked).replace(/@@CITE(\d+)@@/g,
+    '<button class="cite" data-idx="$1" title="Jump to source $1">S$1</button>');
+  box.innerHTML =
+    '<div class="syn-head"><span class="syn-title">Consolidated brief</span>'
+    + '<span class="syn-tag">cross-source · cited</span></div>'
+    + '<div class="syn-body">' + html + "</div>";
+  // Wire each citation chip to scroll to its source card.
+  box.querySelectorAll(".cite").forEach(b => {
+    b.addEventListener("click", () => {
+      const c = $("src-" + b.dataset.idx);
+      if (c) c.scrollIntoView({ behavior: "smooth", block: "center" });
+    });
+  });
+}
+
 let timer = null;
 
 function stop(){ if(timer){clearInterval(timer); timer=null;} $("go").disabled = false; }
@@ -292,6 +319,13 @@ function poll(runId){
     if (run.relevance && !$("screen").dataset.filled){
       renderScreen(run.relevance);
       $("screen").dataset.filled = "1";
+    }
+
+    // The consolidated cross-source brief lands last (after every source). Draw
+    // it once, at the top of the results, with its clickable citations.
+    if (run.synthesis && !$("synthesis").dataset.filled){
+      renderSynthesis(run.synthesis);
+      $("synthesis").dataset.filled = "1";
     }
 
     // Draw any newly-finished sources. The server appends each source to
@@ -334,6 +368,8 @@ $("go").onclick = async () => {
   $("timeline").innerHTML = "";             // clear the old source timeline
   $("screen").innerHTML = "";               // clear the old relevance-gate panel
   delete $("screen").dataset.filled;
+  $("synthesis").innerHTML = "";            // clear the old consolidated brief
+  delete $("synthesis").dataset.filled;
   $("plan").innerHTML = "";                 // clear the old "understood as" panel
   delete $("plan").dataset.filled;
   const st = $("status");

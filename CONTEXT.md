@@ -68,6 +68,27 @@ Future work attaches at these three seams and nowhere else.
 ## 7. Change Log
 Every structural edit is recorded here. Newest first.
 
+### v0.9 — 2026-09-15 · Cross-source synthesis with inline citations
+Until now the engine produced N separate briefs and left the reader to join them.
+It now answers the request **as a whole**, and shows its receipts.
+- **New run-level step (`synthesize_across_sources()` in `engine.py`).** After every
+  source has its own brief, one reasoner call folds the per-source notes + briefs
+  into a single consolidated brief with fixed sections: *Bottom line · Key findings
+  · Tensions or gaps · Outlook*. It runs **once per run**, not per source, so the
+  cost is one extra local call — not N.
+- **Every claim is cited.** The prompt enforces a bracket tag (`[Source 2]`) on each
+  factual statement, multiple tags where corroborated, and forbids inventing source
+  numbers. The UI turns each tag into a clickable chip that scrolls to that source's
+  card, so any claim can be traced to the article it came from in one click.
+- **"Tensions or gaps" is the point.** With 2+ sources the engine is asked to name
+  where they *disagree* or what is unverified — the thing a per-source summary
+  structurally cannot do.
+- **Best-effort by design.** Synthesis only fires with ≥2 successfully analysed
+  sources, and a failure returns "" so the per-source briefs still stand.
+- **Measured:** 59s for a 2-source synthesis on the CPU-local 8B reasoner; 204-word
+  brief, 4 citations, no invalid source numbers. `md()` also now drops setext
+  underline rules (`====`) the reasoner sometimes emits.
+
 ### v0.8.1 — 2026-09-07 · Speed: split-model roles (~2× faster on CPU)
 A 5-source run was ~14–15 min; this roughly halves it, still fully CPU-local.
 - **Critic is now its own role (`engine.py`, `get_llm("critic")`, `CRITIC_MODEL`).**

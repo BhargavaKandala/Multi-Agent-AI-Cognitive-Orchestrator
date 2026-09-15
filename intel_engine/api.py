@@ -24,7 +24,8 @@ from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field
 
 from pipeline import DataPipeline
-from engine import research_engine, active_models, warm_up, REASONER_MODEL
+from engine import (research_engine, synthesize_across_sources, active_models,
+                    warm_up, REASONER_MODEL)
 from query_planner import plan_search
 from schema import ProcessedArticle
 import relevance
@@ -43,7 +44,7 @@ app = FastAPI(
         "Deterministic data pipeline (Steps 1-2) feeding a LangGraph "
         "cognitive engine (Steps 3-4)."
     ),
-    version="0.8.1",
+    version="0.9",
 )
 
 # Serve the split-out console assets (styles.css, app.js) referenced by
@@ -246,6 +247,18 @@ def _execute(run_id: str, query: str, count: int):
         with _LOCK:
             RUNS[run_id]["articles"].append(record)
 
+    # Step 5 — cross-source synthesis. Once every source has its own brief, fold
+    # them into ONE consolidated, cited brief answering the request as a whole.
+    # Only worthwhile with 2+ good sources; best-effort so a failure here never
+    # loses the per-source results already shown.
+    with _LOCK:
+        good = [r for r in RUNS[run_id]["articles"] if not r.get("error")]
+    if len(good) >= 2:
+        _publish(run_id, stage="Synthesising across sources")
+        synthesis = synthesize_across_sources(query, good)
+        if synthesis:
+            _publish(run_id, synthesis=synthesis)
+
     _publish(run_id, status="done", stage="Autonomous run complete",
              elapsed=round(time.perf_counter() - started, 1))
 
@@ -301,6 +314,7 @@ def start_run(request: RunRequest):
             "stage": "Initialising cognitive engine",
             "plan": None,
             "relevance": None,
+            "synthesis": None,
             "total": None,
             "fetch_ms": None,
             "elapsed": None,

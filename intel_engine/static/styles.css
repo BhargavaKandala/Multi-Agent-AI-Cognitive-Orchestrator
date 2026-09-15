@@ -183,6 +183,32 @@ li::marker{color:var(--cyan)}
 .tl-node:hover .tl-dot,.tl-node:focus-visible .tl-dot{r:7;fill:var(--cyan)}
 .tl-node:hover .tl-name,.tl-node:focus-visible .tl-name{fill:var(--cyan)}
 .tl-node:focus-visible{outline:none}
+/* ---- Consolidated cross-source brief (the run's headline output) ---- */
+#synthesis:empty{display:none}
+#synthesis{border:1px solid var(--line);border-radius:10px;background:var(--panel);
+  padding:0 0 4px;margin-bottom:20px;overflow:hidden;
+  box-shadow:inset 3px 0 var(--magenta);animation:in .35s var(--ease)}
+.syn-head{display:flex;align-items:baseline;gap:10px;padding:14px 20px;
+  border-bottom:1px solid var(--line);background:
+  linear-gradient(90deg,var(--magenta-tint),transparent 70%)}
+.syn-title{font-family:var(--mono);font-size:13px;font-weight:700;letter-spacing:.08em;
+  text-transform:uppercase;color:var(--magenta)}
+.syn-tag{font-family:var(--mono);font-size:10px;letter-spacing:.1em;
+  text-transform:uppercase;color:var(--dim)}
+.syn-body{padding:16px 20px}
+.syn-body h4{font-size:13.5px;color:#eeb3ff;margin:15px 0 6px;
+  font-family:var(--mono);letter-spacing:.03em}
+.syn-body h4:first-child{margin-top:0}
+.syn-body p{margin:0 0 10px}
+.syn-body strong{color:#fff}
+.syn-body li{margin-bottom:6px}
+/* Inline citation chip — click to jump to the cited source card. */
+.cite{display:inline-block;font-family:var(--mono);font-size:10.5px;font-weight:600;
+  color:var(--cyan);background:var(--cyan-tint);border:1px solid #16343a;
+  border-radius:5px;padding:0 5px;margin:0 2px;cursor:pointer;vertical-align:1px;
+  line-height:1.5;transition:background .15s var(--ease)}
+.cite:hover{background:#123;color:#7fe9ef}
+
 /* ---- Relevance gate (which sources were kept vs dropped before analysis) ---- */
 #screen:empty{display:none}
 #screen{border:1px solid var(--line);box-shadow:inset 2px 0 var(--green);

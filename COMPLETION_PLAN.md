@@ -25,7 +25,7 @@ analysing off-topic sources), (b) make it **fast enough to demo on CPU**, and
 | 1 | ✅ **Relevance gate** (done, v0.7) | Stops the "semiconductor query → floods article" failure. Deterministic keyword score on the RSS snippet, before full-text + analysis. Shipped in `relevance.py` with a live UI panel. | No (embedding upgrade via `nomic-embed-text` deferred) | ~~1–2 d~~ done |
 | 2 | ✅ **CPU performance tuning** (done, v0.7.1) | Makes a live demo responsive. Parameterization only — `REASONER_MAX_TOKENS` decode cap + startup warm-up + `OLLAMA_KEEP_ALIVE` guidance. | No | ~~1–2 d~~ done |
 | 3 | ✅ **Self-critique loop** (done, v0.8) | The "script → agent" upgrade; best demo moment. Critic node grades the brief, loops back to rewrite on caught fabrication. Bounded + gated. | Uses local model (adds 1 CPU call/source) | ~~3–4 d~~ done |
-| 4 | **Cross-source synthesis + citations** | One consolidated brief over all sources, each claim tagged `[Source N]`. | Uses local model (1 extra call/run) | 3–4 d |
+| 4 | ✅ **Cross-source synthesis + citations** (done, v0.9) | One consolidated brief over all sources, each claim tagged `[Source N]` and click-traceable to its card. Adds a "tensions or gaps" section a per-source summary cannot produce. | Uses local model (1 extra call/run) | ~~3–4 d~~ done |
 | 5 | **Hardening + dashboard delight pass + demo dry-run** | Empty/error states, final motion polish (genjutsu), docs, rehearsal. | No | 2–3 d |
 
 Total: **10–15 working days** → fits the 2–3 week window with a small buffer.
