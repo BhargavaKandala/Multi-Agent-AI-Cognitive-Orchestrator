@@ -313,6 +313,45 @@ function renderSynthesis(text){
   });
 }
 
+// The one-line verdict above the results: in progress, finished, or failed.
+// Kept as its own function (rather than inline in the poll loop) because these
+// three states are exactly what a demo is judged on when something goes wrong,
+// and they need to be checkable on their own.
+function renderStatus(run){
+  const st = $("status");
+  if (run.status === "running"){
+    st.className = "status show";
+    st.innerHTML = '<span class="spin">◐</span>' + esc(run.stage)
+      + '<div class="meta">Cognition runs locally on CPU — roughly 1–2 min per '
+      + 'source. Results appear as each one completes.</div>';
+    return;
+  }
+  if (run.status === "done"){
+    st.className = "status show done";
+    // Every figure is optional: a run served from the offline store, or one that
+    // ended early, can legitimately lack any of them. Omit rather than print
+    // "null ms" at an audience.
+    const n = (run.articles || []).length;
+    const bits = [n + (n === 1 ? " source" : " sources")];
+    if (run.fetch_ms != null) bits.push("retrieval " + Math.round(run.fetch_ms) + " ms");
+    if (run.elapsed != null) bits.push("total " + run.elapsed + " s");
+    st.innerHTML = "✔ " + esc(run.stage) + '<div class="meta">' + bits.join(" · ") + "</div>";
+    // A completed run with nothing to show needs saying out loud, not a blank page.
+    if (!n){
+      $("out").innerHTML = '<div class="empty">No sources were analysed.'
+        + '<div class="empty-hint">Nothing matched closely enough to be worth '
+        + 'reasoning over. Try broader wording, or name the place or organisation '
+        + 'you mean.</div></div>';
+    }
+    return;
+  }
+  // Failed. The stage names what broke; the detail line says what to do about it.
+  st.className = "status show error";
+  st.innerHTML = "⚠ " + esc(run.stage || "Run failed")
+    + '<div class="meta">' + esc(run.error || "No further detail available.")
+    + "</div>";
+}
+
 let timer = null;
 
 function stop(){ if(timer){clearInterval(timer); timer=null;} $("go").disabled = false; }
@@ -366,23 +405,8 @@ function poll(runId){
       renderTimeline(run.articles);        // refresh the timeline as sources land
     }
 
-    const st = $("status");
-    if (run.status === "running"){
-      st.className = "status show";
-      st.innerHTML = '<span class="spin">◐</span>' + esc(run.stage)
-        + '<div class="meta">Analysis runs about 10–15s per source — '
-        + 'results appear as each one completes.</div>';
-    } else if (run.status === "done"){
-      st.className = "status show done";
-      st.innerHTML = "✔ " + esc(run.stage)
-        + '<div class="meta">' + run.articles.length + " sources · retrieval "
-        + run.fetch_ms + " ms · total " + run.elapsed + " s</div>";
-      stop();
-    } else {
-      st.className = "status show error";
-      st.textContent = "⚠ " + (run.error || "Run failed.");
-      stop();
-    }
+    renderStatus(run);
+    if (run.status !== "running") stop();
   }, 1200);
 }
 

@@ -68,6 +68,46 @@ Future work attaches at these three seams and nowhere else.
 ## 7. Change Log
 Every structural edit is recorded here. Newest first.
 
+### v1.0 — 2026-09-15 · Hardening + demo dry-run (the plan is complete)
+The last plan item. Failure paths audited by deliberately breaking things, then
+fixed and re-probed. The headline fix came out of a probe, not a guess.
+- **A run can no longer hang.** *Probed and confirmed first:* an exception in the
+  unguarded dataset-persist step killed the worker thread and left the run marked
+  `running`, so the console span forever with no error. `_execute` is now a
+  supervisor around `_workflow` with a `finally` that forces a terminal status —
+  even a failure inside the error handler cannot leave a run polling.
+- **A run where every source failed no longer reports success.** It finished as
+  `done` with a green ✔ above zero results — the worst thing the console could say
+  in front of an audience. Now: all sources failed → `error` naming the shared
+  cause; some failed → done, with "N of M sources failed" in the stage.
+- **Actionable error messages.** `_explain` now leads with the two likeliest demo
+  failures — model daemon unreachable (names the URL and says to start Ollama) and
+  a model name not installed (says to run `ollama list`) — plus stalled inference
+  and a locked dataset. Verified by pointing the engine at a dead port and at a
+  nonexistent model.
+- **Stalled inference now fails instead of hanging.** `LLM_TIMEOUT` (240 s) +
+  `max_retries=0` on every model client; on CPU a retry only doubles a wait that
+  was not going to succeed.
+- **One run at a time** (`MAX_CONCURRENT_RUNS`, 429 with an explanation). Two runs
+  on a CPU-only box do not go twice as fast — they contend for the same cores, and
+  a half-abandoned run is the route into the zombie-inference trap.
+- **Bounded memory** (`MAX_RETAINED_RUNS`, prunes finished runs oldest-first,
+  never touches a live one) and a **poll race fixed** — `get_run` now copies the
+  articles list inside the lock, since serialization happens after release while
+  the worker is still appending.
+- **UI states:** `renderStatus()` split out of the poll loop and unit-tested
+  across running / done / done-with-missing-figures / done-with-zero-sources /
+  failed / failed-with-no-detail / hostile-input. Optional figures are omitted
+  rather than printed as "null ms"; a zero-source run gets an explicit empty state
+  with a suggested next step; the error detail line is legible (not dim) because it
+  carries the fix.
+- **`DEMO_RUNBOOK.md`** added: pre-flight checklist, the four-beat narrative,
+  expected questions with honest answers (including the retrieval defect), and
+  failure recovery per symptom. Its timings are measured, not estimated.
+- **Verified:** 28/28 API guardrail checks, 19/19 UI state checks, 23/23 demo
+  rehearsal checks against a real 3-source run (429 s, 2 images read, 5 valid
+  citations, no invented source numbers).
+
 ### v0.10 — 2026-09-15 · Multimodal: the engine reads the pictures too (SLM + LLM + VLM)
 A news article carries two evidence channels; until now the engine read only the
 text. It now reads the article's lead image as well, with a local vision model.

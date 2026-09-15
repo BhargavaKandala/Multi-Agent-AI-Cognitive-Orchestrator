@@ -79,6 +79,7 @@ MapReduce applies static functions to data chunks in parallel — deterministic 
 │       ├── styles.css        #   presentation
 │       └── app.js            #   behaviour (HTTP client)
 ├── models/                   # Ollama Modelfiles for the CPU-pinned local models
+├── DEMO_RUNBOOK.md           # Pre-flight, demo narrative, failure recovery
 ├── architecture.md           # Bottom-up architecture + block diagram
 ├── explanation.md            # Plain-language walkthrough (input→output, file by file)
 ├── local_model.md            # Local sarvam-30b + fine-tuning plan
@@ -219,7 +220,9 @@ Recorded honestly, with the intended fix.
 4. ~~Cyclic Researcher ↔ Critic loop~~ (done, v0.8 — self-critique: critic grades the brief, loops back to rewrite on caught fabrication)
 5. ~~Cross-source synthesis + citations~~ (done, v0.9 — one consolidated brief over all sources, every claim tagged `[Source N]` and click-traceable)
 6. ~~Multimodal reading — SLM + LLM + VLM~~ (done, v0.10 — a local vision model reads each article's lead image as a second evidence channel, feeding notes, brief, critic and synthesis)
-7. Full multi-agent decomposition: Retriever · Researcher · Verifier · Analyst · Critic
+7. ~~Hardening + demo rehearsal~~ (done, v1.0 — audited failure paths, actionable errors, `DEMO_RUNBOOK.md`)
+8. Full multi-agent decomposition: Retriever · Researcher · Verifier · Analyst · Critic *(post-v1.0)*
+9. Fine-tune on the collected dataset, on a rented GPU once the corpus is mature *(post-v1.0)*
 
 ---
 

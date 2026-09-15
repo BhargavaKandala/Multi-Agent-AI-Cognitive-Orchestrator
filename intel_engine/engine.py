@@ -79,6 +79,15 @@ REASONER_FALLBACK_MODEL = os.getenv("REASONER_FALLBACK_MODEL",
 SARVAM_BASE_URL = os.getenv("SARVAM_BASE_URL", "https://api.sarvam.ai/v1")
 
 
+# Per-request ceiling on a single model call. Without it, a stalled local
+# inference (the known "zombie inference" trap on this machine) hangs the worker
+# thread indefinitely and the console spins with no error. One call is a brief, a
+# critique or a note extraction — the slowest observed is well under this, so the
+# timeout only ever fires on a genuine stall. Retries are disabled: on CPU a retry
+# doubles the wait for something that is not going to succeed.
+LLM_TIMEOUT = int(os.getenv("LLM_TIMEOUT", "240"))
+
+
 def _build_chat(provider: str, model: str, max_tokens: int = 0):
     """Construct a chat model for one provider. Everything is ChatOpenAI.
 
@@ -88,6 +97,8 @@ def _build_chat(provider: str, model: str, max_tokens: int = 0):
     from langchain_openai import ChatOpenAI
 
     extra = {"max_tokens": max_tokens} if max_tokens and max_tokens > 0 else {}
+    # A hung call must surface as an error, not as an indefinite wait.
+    extra.update(timeout=LLM_TIMEOUT, max_retries=0)
 
     if provider == "ollama":
         # Local server. api_key is required by the client but never checked.

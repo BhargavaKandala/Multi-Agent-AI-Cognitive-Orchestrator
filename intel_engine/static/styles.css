@@ -109,6 +109,16 @@ button:disabled{background:var(--line);color:var(--dim);cursor:not-allowed}
 .status.done{box-shadow:inset 2px 0 var(--green)}
 .status.error{box-shadow:inset 2px 0 var(--red);color:var(--red)}
 .meta{color:var(--dim);font-size:12px;margin-top:5px}
+/* On an error the detail line carries the actionable part ("start Ollama and run
+   again"), so it must not be dimmed into illegibility on a projector. */
+.status.error .meta{color:#fca5a5;font-size:12.5px}
+
+/* A run that finished with nothing to analyse. Says so, and says what to try. */
+.empty{border:1px solid var(--line);border-radius:10px;background:var(--panel);
+  box-shadow:inset 2px 0 var(--amber);padding:20px;font-family:var(--mono);
+  font-size:13.5px;color:var(--ink);animation:in .35s var(--ease)}
+.empty-hint{margin-top:7px;font-family:var(--sans);font-size:13.5px;
+  color:var(--muted);max-width:62ch;line-height:1.55}
 
 .planbox{border:1px solid var(--line);box-shadow:inset 2px 0 var(--cyan);
   border-radius:8px;background:var(--panel-2);padding:13px 17px;margin-bottom:20px;

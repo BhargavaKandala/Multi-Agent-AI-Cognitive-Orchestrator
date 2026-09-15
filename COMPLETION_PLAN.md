@@ -26,7 +26,10 @@ analysing off-topic sources), (b) make it **fast enough to demo on CPU**, and
 | 2 | ✅ **CPU performance tuning** (done, v0.7.1) | Makes a live demo responsive. Parameterization only — `REASONER_MAX_TOKENS` decode cap + startup warm-up + `OLLAMA_KEEP_ALIVE` guidance. | No | ~~1–2 d~~ done |
 | 3 | ✅ **Self-critique loop** (done, v0.8) | The "script → agent" upgrade; best demo moment. Critic node grades the brief, loops back to rewrite on caught fabrication. Bounded + gated. | Uses local model (adds 1 CPU call/source) | ~~3–4 d~~ done |
 | 4 | ✅ **Cross-source synthesis + citations** (done, v0.9) | One consolidated brief over all sources, each claim tagged `[Source N]` and click-traceable to its card. Adds a "tensions or gaps" section a per-source summary cannot produce. | Uses local model (1 extra call/run) | ~~3–4 d~~ done |
-| 5 | **Hardening + dashboard delight pass + demo dry-run** | Empty/error states, final motion polish (genjutsu), docs, rehearsal. | No | 2–3 d |
+| 5 | ✅ **Hardening + demo dry-run** (done, v1.0) | Failure paths audited by deliberately breaking things: runs can no longer hang or report success after total failure, error messages say what to DO, one run at a time, bounded memory. Empty/error states unit-tested. `DEMO_RUNBOOK.md` written and rehearsed. | No | ~~2–3 d~~ done |
+
+**All five items are complete.** v1.0 is tagged in `CONTEXT.md`; see
+`DEMO_RUNBOOK.md` for the rehearsed demo and recovery procedures.
 
 **Added after the plan was written (v0.10, 15 Sep):** multimodal reading (a local
 VLM reads each article's lead image as a second evidence channel, and the model

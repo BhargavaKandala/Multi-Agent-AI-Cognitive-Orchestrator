@@ -36,6 +36,20 @@ import store
 # room to drop off-topic sources and still deliver `count` on-topic ones.
 RELEVANCE_OVERFETCH = int(os.getenv("RELEVANCE_OVERFETCH", "3"))
 
+# Where the local model daemon lives — used only to make error messages
+# actionable ("not reachable at <url>"), not to call it. The engine owns the calls.
+OLLAMA_BASE_URL = os.getenv("OLLAMA_BASE_URL", "http://localhost:11434/v1")
+
+# Concurrency limit. On a CPU-only machine two runs do not go twice as fast — they
+# contend for the same cores and both crawl, and a half-abandoned run is the known
+# route into the zombie-inference trap that makes everything serialise. One at a
+# time is therefore the honest default; raise it only on a machine with headroom.
+MAX_CONCURRENT_RUNS = int(os.getenv("MAX_CONCURRENT_RUNS", "1"))
+
+# How many finished runs to keep in memory. Each holds full article text, so an
+# unbounded registry would grow the process across a long demo session.
+MAX_RETAINED_RUNS = int(os.getenv("MAX_RETAINED_RUNS", "20"))
+
 STATIC_DIR = Path(__file__).parent / "static"
 
 app = FastAPI(
@@ -45,7 +59,7 @@ app = FastAPI(
         "Deterministic data pipeline (Steps 1-2) feeding a LangGraph "
         "cognitive engine (Steps 3-4)."
     ),
-    version="0.10",
+    version="1.0",
 )
 
 # Serve the split-out console assets (styles.css, app.js) referenced by
@@ -118,6 +132,33 @@ def _publish(run_id: str, **fields):
 
 
 def _execute(run_id: str, query: str, count: int):
+    """Supervisor around the workflow: a run must ALWAYS reach a terminal status.
+
+    `_workflow` below handles the failures it can name. This wrapper exists for
+    the ones it cannot: any unexpected exception (a locked SQLite file, a bad
+    model payload, a bug) used to kill the worker thread silently and leave the
+    run marked "running" — so the console span forever with no error shown. The
+    `finally` clause is deliberate belt-and-braces: even a failure inside the
+    handler below cannot leave a run polling indefinitely.
+    """
+    try:
+        _workflow(run_id, query, count)
+    except Exception as exc:
+        _publish(run_id, status="error", stage="Run failed unexpectedly",
+                 error=_explain(exc))
+    finally:
+        with _LOCK:
+            run = RUNS.get(run_id)
+            if run is not None and run.get("status") == "running":
+                run["status"] = "error"
+                run["stage"] = "Run ended without completing"
+                run["error"] = run.get("error") or (
+                    "The run stopped before finishing. See the server log for the cause."
+                )
+        _prune_runs()
+
+
+def _workflow(run_id: str, query: str, count: int):
     """Run the full workflow in the background, saving results as they land.
 
     This is the conductor. It calls the other files in order:
@@ -136,7 +177,7 @@ def _execute(run_id: str, query: str, count: int):
         plan = plan_search(query)
     except Exception as exc:
         _publish(run_id, status="error", stage="Query understanding failed",
-                 error=f"{type(exc).__name__}: {exc}")
+                 error=_explain(exc))
         return
     _publish(run_id, plan={
         "topic": plan.topic,
@@ -174,7 +215,7 @@ def _execute(run_id: str, query: str, count: int):
         fetch_ms = (time.perf_counter() - t0) * 1000
     except Exception as exc:
         _publish(run_id, status="error", stage="Retrieval failed",
-                 error=f"{type(exc).__name__}: {exc}")
+                 error=_explain(exc))
         return
 
     if not articles:
@@ -270,26 +311,87 @@ def _execute(run_id: str, query: str, count: int):
     # Only worthwhile with 2+ good sources; best-effort so a failure here never
     # loses the per-source results already shown.
     with _LOCK:
-        good = [r for r in RUNS[run_id]["articles"] if not r.get("error")]
+        records = list(RUNS[run_id]["articles"])
+    good = [r for r in records if not r.get("error")]
+    failed = [r for r in records if r.get("error")]
+
     if len(good) >= 2:
         _publish(run_id, stage="Synthesising across sources")
         synthesis = synthesize_across_sources(query, good)
         if synthesis:
             _publish(run_id, synthesis=synthesis)
 
-    _publish(run_id, status="done", stage="Autonomous run complete",
-             elapsed=round(time.perf_counter() - started, 1))
+    elapsed = round(time.perf_counter() - started, 1)
+
+    # The run-level verdict has to be honest. A run where every source failed used
+    # to finish as "done" — the console showed a green tick above nothing at all,
+    # which is the worst thing it could say in front of an audience. Failures share
+    # a cause (the model server, a bad model name), so surface the first one.
+    if failed and not good:
+        _publish(run_id, status="error",
+                 stage=f"No source could be analysed ({len(failed)} attempted)",
+                 error=failed[0]["error"], elapsed=elapsed)
+        return
+
+    stage = "Autonomous run complete"
+    if failed:
+        stage += f" · {len(failed)} of {len(records)} sources failed"
+    _publish(run_id, status="done", stage=stage, elapsed=elapsed)
 
 
 def _explain(exc: Exception) -> str:
-    """Turn a provider exception into something a demo audience can act on."""
+    """Turn an exception into something a demo audience can act on.
+
+    Ordered most-actionable first. The point is that whatever goes wrong mid-demo,
+    the console says what to DO about it rather than showing a stack-trace
+    fragment nobody can read from the back of a room.
+    """
     reason = str(exc)
+    name = type(exc).__name__
+    blob = f"{name} {reason}".lower()
+
+    # By far the most likely demo failure: the local model daemon isn't running.
+    if any(k in blob for k in ("connection error", "connection refused",
+                               "apiconnectionerror", "failed to establish",
+                               "max retries exceeded", "newconnectionerror")):
+        return (f"Local model server is not reachable at {OLLAMA_BASE_URL}. "
+                "Start Ollama (or check OLLAMA_BASE_URL in .env) and run again.")
+    # Second most likely: a model name in .env that isn't pulled on this machine.
+    if "not found" in blob and ("model" in blob or "404" in blob):
+        return ("The configured model is not installed. Run `ollama list` to see "
+                "what is available, then fix the model name in .env.")
+    if any(k in blob for k in ("timeout", "timed out", "readtimeout")):
+        return ("The local model did not respond in time. On CPU this usually means "
+                "a stalled inference — restart Ollama, then retry.")
     if "RESOURCE_EXHAUSTED" in reason or "429" in reason or "quota" in reason.lower():
         return ("Model quota exhausted for this key. Use a model with available "
                 "quota or enable billing for the provider.")
     if any(k in reason for k in ("API_KEY_INVALID", "PERMISSION_DENIED", "401", "403")):
         return "Provider credentials are invalid or lack access — check the project .env"
-    return f"{type(exc).__name__}: {reason[:200]}"
+    if "database is locked" in blob or "sqlite" in blob:
+        return ("The local dataset is locked — another process is using "
+                "data/engine.db. Close it and retry.")
+    return f"{name}: {reason[:200]}"
+
+
+def _prune_runs():
+    """Keep the in-memory run registry bounded.
+
+    Runs hold full article text, so an afternoon of demoing would otherwise grow
+    the process without limit. Finished runs are dropped oldest-first; anything
+    still running is never touched.
+    """
+    with _LOCK:
+        if len(RUNS) <= MAX_RETAINED_RUNS:
+            return
+        finished = [rid for rid, r in RUNS.items() if r.get("status") != "running"]
+        for rid in finished[:len(RUNS) - MAX_RETAINED_RUNS]:
+            RUNS.pop(rid, None)
+
+
+def _active_runs() -> int:
+    with _LOCK:
+        return sum(1 for r in RUNS.values() if r.get("status") == "running")
 
 
 # ---------------------------------------------------------------------------
@@ -322,6 +424,17 @@ def start_run(request: RunRequest):
     thread (`_execute`) and immediately hand back a run id the page can poll.
     """
     query = screen_input(request.query)     # guardrail: validate before anything runs
+
+    # Refuse to start a second run on top of a live one. Accepting it would not
+    # make the demo faster — both runs would fight for the same CPU cores — and it
+    # is how a machine ends up with orphaned inference pinning every core.
+    if _active_runs() >= MAX_CONCURRENT_RUNS:
+        raise HTTPException(
+            status_code=429,
+            detail=("A run is already in progress. This engine runs one at a time "
+                    "so a single run gets the whole CPU — wait for it to finish."),
+        )
+
     run_id = uuid.uuid4().hex[:12]           # a short ticket number for this run
 
     with _LOCK:
@@ -359,7 +472,10 @@ def get_run(run_id: str):
         run = RUNS.get(run_id)
         if run is None:
             raise HTTPException(status_code=404, detail="Unknown run id.")
-        return dict(run)
+        # Copy the articles list too, not just the outer dict. Serialization happens
+        # after this lock is released, and the worker thread appends to that list as
+        # each source finishes — sharing it risks serialising a list mid-mutation.
+        return {**run, "articles": list(run["articles"])}
 
 
 @app.get("/", include_in_schema=False)
