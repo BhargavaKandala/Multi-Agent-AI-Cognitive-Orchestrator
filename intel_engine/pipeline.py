@@ -14,6 +14,8 @@ RSS is parsed with the standard library (xml.etree), so no new dependency and
 nothing new for Smart App Control to block.
 """
 
+import html
+import json
 import os
 import re
 import urllib.parse
@@ -30,6 +32,16 @@ _TAG_RE = re.compile(r"<[^>]+>")
 _WS_RE = re.compile(r"\s+")
 # Pulls the readable paragraphs out of a full HTML article page.
 _P_RE = re.compile(r"<p[^>]*>(.*?)</p>", re.I | re.S)
+# Lead image. Publishers advertise it as og:image (or twitter:image) for link
+# previews, so it is the article's own choice of representative picture — exactly
+# the frame the vision layer should read. Matched in both attribute orders.
+_OG_IMG_RE = re.compile(
+    r'<meta[^>]+(?:property|name)=["\'](?:og:image|twitter:image)(?::src)?["\'][^>]*'
+    r'content=["\']([^"\']+)["\']'
+    r'|<meta[^>]+content=["\']([^"\']+)["\'][^>]*'
+    r'(?:property|name)=["\'](?:og:image|twitter:image)(?::src)?["\']',
+    re.I,
+)
 # Full-text fetch can be turned off (FETCH_FULLTEXT=0) if a demo needs to be fast.
 _FETCH_FULLTEXT = os.getenv("FETCH_FULLTEXT", "1") != "0"
 _FULLTEXT_CHARS = int(os.getenv("FULLTEXT_CHARS", "2000"))
@@ -43,6 +55,128 @@ _GN_CEID = os.getenv("GNEWS_CEID", "IN:en")
 def _strip_html(text: str) -> str:
     """Reduce an HTML snippet to clean text."""
     return _WS_RE.sub(" ", _TAG_RE.sub(" ", text or "")).strip()
+
+
+# --- Aggregator link resolution -------------------------------------------
+# Google News RSS does NOT link to the publisher. Every <link> points at a
+# news.google.com interstitial that resolves the real URL in JavaScript, so a
+# plain HTTP fetch of that link lands on Google's own page — whose body is a
+# ~580 KB blob of minified JS and whose og:image is the Google News logo.
+#
+# That mattered more than it looks: the full-text step happily took the JS blob
+# as "the article", because it was longer than the RSS snippet. Sources arriving
+# via Google News were being reasoned over with Google's JavaScript as evidence.
+# Resolving the link fixes the body, the lead image, AND the "origin" link the
+# console shows the reader.
+_GNEWS_HOST = "news.google.com"
+_SIG_RE = re.compile(r'data-n-a-sg="([^"]+)"')
+_TS_RE = re.compile(r'data-n-a-ts="([^"]+)"')
+# The reply is JSON-inside-JSON, so the URL arrives wrapped in *escaped* quotes
+# (\"https://...\"). Match the URL itself and stop at the first quote, backslash
+# or space rather than trying to match a closing quote that is escaped.
+_RESOLVED_RE = re.compile(r'https?://(?!news\.google\.com)[^"\\\s]+')
+
+# Markers of machine output rather than journalism. If the "article body" we
+# extracted is full of these, it is a script or a JSON payload, not prose — and
+# feeding it to the cognitive layer is strictly worse than keeping the headline.
+_CODE_MARKERS = ("window.", "function(", "var ", "();", "{\"", "\":[", "=>", "</script")
+
+# Interstitial walls. These ARE grammatical prose, so the sentence test above
+# passes them — but they are the site talking about itself, not the article. Left
+# unchecked they become the "evidence" for a source whose body we never actually
+# got, which is exactly the failure this guard exists to prevent.
+_WALL_MARKERS = (
+    "javascript must be enabled", "please enable javascript", "enable javascript",
+    "subscribe to continue", "subscribe to read", "for full access",
+    "you have reached your limit", "access denied", "are you a robot",
+    "checking your browser", "verify you are a human", "cookies are disabled",
+)
+
+
+def _looks_like_prose(text: str) -> bool:
+    """True if `text` reads like article prose rather than scraped code/markup.
+
+    A deliberately blunt, deterministic check — this is the Step-2 side of the
+    pipeline, so it must not need a model to decide. Two signals: the density of
+    code punctuation, and whether the text contains normal sentences.
+    """
+    if len(text) < 120:
+        return False
+    sample = text[:2000]
+    if sum(sample.count(m) for m in _CODE_MARKERS) >= 3:
+        return False
+    # A wall message near the top means we got the gate, not the article.
+    opening = sample[:400].lower()
+    if any(marker in opening for marker in _WALL_MARKERS):
+        return False
+    # Prose is mostly letters and spaces; minified JS/JSON is mostly punctuation.
+    letters = sum(c.isalpha() or c.isspace() for c in sample)
+    if letters / len(sample) < 0.75:
+        return False
+    # Real articles have sentences. A JSON blob rarely has ". " followed by a capital.
+    return bool(re.search(r"[.!?]\s+[A-Z]", sample))
+
+
+def _resolve_google_news(url: str, session: requests.Session) -> str:
+    """Turn a news.google.com RSS link into the publisher's real article URL.
+
+    Best-effort and self-contained: two requests against Google's own endpoint,
+    using the handles Google's page hands out. On ANY failure it returns the
+    original URL, and the caller carries on exactly as before — so a change on
+    Google's side degrades this to the previous behaviour, never breaks a run.
+    """
+    if _GNEWS_HOST not in url:
+        return url
+    article_id = url.rstrip("/").split("/")[-1].split("?")[0]
+    if not article_id:
+        return url
+    try:
+        page = session.get(url, timeout=15, headers={"User-Agent": "Mozilla/5.0"})
+        signature = _SIG_RE.search(page.text)
+        timestamp = _TS_RE.search(page.text)
+        if not (signature and timestamp):
+            return url
+
+        # The endpoint expects a nested-JSON RPC envelope. The inner constant
+        # array is Google's request template; only the id/timestamp/signature vary.
+        inner = json.dumps([
+            "garturlreq",
+            [["X", "X", ["X", "X"], None, None, 1, 1, "US:en", None, 1,
+              None, None, None, None, None, 0, 1],
+             "X", "X", 1, [1, 1, 1], 1, 1, None, 0, 0, None, 0],
+            article_id, int(timestamp.group(1)), html.unescape(signature.group(1)),
+        ])
+        resp = session.post(
+            "https://news.google.com/_/DotsSplashUi/data/batchexecute",
+            headers={"Content-Type": "application/x-www-form-urlencoded;charset=UTF-8",
+                     "User-Agent": "Mozilla/5.0"},
+            data={"f.req": json.dumps([[["Fbv4je", inner, None, "generic"]]])},
+            timeout=20,
+        )
+        if resp.status_code != 200:
+            return url
+        found = _RESOLVED_RE.search(resp.text)
+        return found.group(0) if found else url
+    except (requests.RequestException, ValueError, TypeError):
+        return url
+
+
+def _lead_image(html_text: str, page_url: str) -> str:
+    """Extract the article's advertised lead image from its HTML <head>.
+
+    Returns an absolute http(s) URL, or "" if the page advertises none. Purely
+    deterministic — this stays on the Step-2 side of the pipeline boundary; the
+    cognitive layer decides whether the picture is worth looking at.
+    """
+    match = _OG_IMG_RE.search(html_text or "")
+    if not match:
+        return ""
+    raw = (match.group(1) or match.group(2) or "").strip()
+    if not raw:
+        return ""
+    # Resolve protocol-relative and site-relative paths against the final URL.
+    absolute = urllib.parse.urljoin(page_url, raw)
+    return absolute if absolute.startswith(("http://", "https://")) else ""
 
 
 def _normalize_title(title: str) -> str:
@@ -112,30 +246,45 @@ class DataPipeline:
         """
         if not _FETCH_FULLTEXT:
             return articles
+        session = requests.Session()
         for art in articles:
-            body = self._fetch_fulltext(art.url)
-            # Only upgrade if the body is genuinely richer than the snippet.
-            if body and len(body) > len(art.content):
+            # Follow the aggregator link to the publisher FIRST. Everything below
+            # (body, lead image, and the "origin" link shown to the reader) is only
+            # trustworthy once we are pointed at the real article.
+            art.url = _resolve_google_news(art.url, session)
+            body, image = self._fetch_fulltext(art.url)
+            # Upgrade only if the body is genuinely richer than the snippet AND
+            # actually reads like an article. Without the second test, a scraped
+            # page of JavaScript wins on length alone and becomes the "evidence"
+            # the whole cognitive layer then reasons over.
+            if body and len(body) > len(art.content) and _looks_like_prose(body):
                 art.content = body
+            # NewsAPI may already have given us an image; don't overwrite it.
+            if image and not art.image_url:
+                art.image_url = image
         return articles
 
-    def _fetch_fulltext(self, url: str) -> str:
-        """Download one article page and reduce it to clean paragraph text."""
+    def _fetch_fulltext(self, url: str) -> tuple[str, str]:
+        """Download one article page; return (clean paragraph text, lead image URL).
+
+        Both come out of the SAME response, so reading the image costs no extra
+        network round-trip — the page was already being fetched for its body.
+        """
         if not url:
-            return ""
+            return "", ""
         try:
             resp = requests.get(url, timeout=12, allow_redirects=True,
                                 headers={"User-Agent": "Mozilla/5.0"})
         except requests.RequestException:
-            return ""
+            return "", ""
         if resp.status_code != 200:
-            return ""
+            return "", ""
         # Prefer real <p> paragraphs (drops nav/boilerplate); fall back to a
         # flat strip of the whole page if the site uses no <p> tags.
         paras = [_strip_html(p) for p in _P_RE.findall(resp.text)]
         paras = [p for p in paras if len(p) > 40]
         text = " ".join(paras) if paras else _strip_html(resp.text)
-        return text[:_FULLTEXT_CHARS].strip()
+        return text[:_FULLTEXT_CHARS].strip(), _lead_image(resp.text, resp.url)
 
     # -- Sources -------------------------------------------------------------
 
@@ -212,6 +361,8 @@ class DataPipeline:
                 url=art.get("url") or "",
                 published_at=art.get("publishedAt", ""),
                 content=content,
+                # NewsAPI hands us the lead image directly — no scrape needed.
+                image_url=art.get("urlToImage") or None,
             ))
             if len(out) >= limit:
                 break

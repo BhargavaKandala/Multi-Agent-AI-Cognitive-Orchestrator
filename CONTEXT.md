@@ -68,6 +68,74 @@ Future work attaches at these three seams and nowhere else.
 ## 7. Change Log
 Every structural edit is recorded here. Newest first.
 
+### v0.10 — 2026-09-15 · Multimodal: the engine reads the pictures too (SLM + LLM + VLM)
+A news article carries two evidence channels; until now the engine read only the
+text. It now reads the article's lead image as well, with a local vision model.
+- **New `vision.py` + `visual_reading` graph node.** The publisher's advertised
+  lead image (`og:image` / `twitter:image`, carried on `ProcessedArticle.image_url`)
+  is downloaded under deterministic guards (reachable, real image type, size cap),
+  sent inline as a base64 data URI, and read by a local **VLM** (`moondream-cpu`,
+  1.8B, CPU-pinned — Modelfile committed under `models/`). The node runs FIRST, so
+  everything downstream sees the picture as evidence.
+- **The reading flows through the whole chain.** Research notes, the strategic
+  brief, the **critic** and the cross-source synthesis all receive it. Telling the
+  critic that the image reading *counts as source material* was essential —
+  without it, a claim grounded in the photograph would be failed as fabrication.
+- **Honest by construction.** The prompt forbids guessing identities or inferring
+  the story, and requires an explicit "no informative content" reply for a logo or
+  stock photo, which the code converts to *no evidence* rather than passing a
+  non-answer upward. Every failure path returns None and the run continues
+  text-only — vision is an enhancement, never a dependency.
+- **The model roster is now first-class** (`model_roster()`, published by
+  `/api/health`, rendered as a collapsible panel in the console). The engine runs a
+  deliberately MIXED stack: **SLM** (3B) for high-frequency extraction, **LLM** (8B)
+  for the judgement roles, **VLM** (1.8B) for images — so the architecture is
+  checkable on screen rather than asserted.
+- **Bounded cost:** `VISION_MAX_IMAGES` images per *run* (not per source), capped
+  decode, hard timeout, and `VISION_ENABLED=0` to switch the layer off entirely.
+- **Measured:** ~10–12 s per image; a real run correctly reported a man in a suit
+  presenting with "India semiconductor mission" in red text in the frame.
+
+### v0.10 — 2026-09-15 · Retrieval fix: the engine was reading JavaScript, not articles
+Found while testing the vision layer: three different articles returned the
+*identical* lead image — the news aggregator's own logo. The thread led to a real
+and previously silent defect.
+- **The defect.** Google News RSS does not link to publishers; every link points at
+  a news.google.com interstitial that resolves the real URL in JavaScript. A direct
+  fetch landed on Google's page (~580 KB of minified JS). The full-text step
+  compared that against the short RSS snippet, found it longer, and **accepted it
+  as the article body**. Sources arriving via the primary channel were being
+  reasoned over with Google's JavaScript as evidence. It never errored and never
+  returned empty — it degraded quietly, and the model produced plausible output
+  from it anyway.
+- **Fix 1 — resolve the link** (`_resolve_google_news`). Aggregator links are now
+  followed to the publisher's real URL before anything is read. This corrects the
+  body, the lead image, *and* the "origin ↗" link shown to the reader. Best-effort:
+  any failure returns the original URL and behaviour is exactly as before.
+- **Fix 2 — refuse non-prose** (`_looks_like_prose`). Deterministic check on code
+  punctuation density, letter ratio and sentence structure. Length alone can no
+  longer win: if the extraction is not prose, the snippet stands.
+- **Fix 3 — refuse interstitial walls.** "Please enable JavaScript", "subscribe to
+  continue" and bot checks *are* grammatical prose and passed fix 2; they are now
+  rejected explicitly. Fixes 2 and 3 are source-agnostic — they guard the same
+  class of failure from any publisher.
+
+### v0.10 — 2026-09-15 · Relevance gate: relative top-up
+The v0.7 gate used one absolute threshold. Because scores are specificity-weighted
+they are relative to the candidate set, so a fixed bar admitted a different share
+for every query — a request for 3 sources repeatedly returned 1 analysed and 4
+dropped at 0.25–0.29, all plainly on topic. That also starved the new v0.9
+synthesis, which needs 2+ sources to run at all.
+- Everything clearing `RELEVANCE_MIN` is admitted as before. **Only if that leaves
+  fewer sources than requested** is the shortfall topped up with the next-best
+  articles above `RELEVANCE_BAND × threshold` (floored at `RELEVANCE_FLOOR`).
+- The band keys off the **threshold**, not the best score in the set: keyed to the
+  best score it behaved erratically (one dominant match pushed the bar up and the
+  top-up silently never fired).
+- Topped-up sources get their own state, **`near`** ("near match · analysed"), so
+  the console never shows a relative admission as if it had cleared the bar.
+- Verified: keep=1 and keep=2 unchanged, keep=3 filled, unrelated article still dropped.
+
 ### v0.9 — 2026-09-15 · Cross-source synthesis with inline citations
 Until now the engine produced N separate briefs and left the reader to join them.
 It now answers the request **as a whole**, and shows its receipts.

@@ -6,9 +6,14 @@
   --bg:#080b10; --panel:#0e131b; --panel-2:#121924; --line:#1e2836;
   --ink:#dbe4f0; --muted:#7c8ba1; --dim:#5a6779;
   --cyan:#3fd0d8; --green:#4ade80; --amber:#fbbf24; --magenta:#c084fc; --red:#f87171;
+  /* the vision channel gets its own hue: evidence, but read from a picture
+     rather than from text — distinct from both cyan (text data) and magenta
+     (model inference) so the reader can see which channel a point came from */
+  --vision:#60a5fa;
   /* tinted surfaces derived from the accent hues (not gray) so the two card
      regions read as "data" vs "cognition" at a glance */
   --cyan-tint:#0d1a1e; --magenta-tint:#161020; --amber-tint:#1c1608;
+  --vision-tint:#0c1420;
   --mono:ui-monospace,"Cascadia Mono","Consolas",monospace;
   --sans:"Segoe UI",system-ui,sans-serif;
   --ease:cubic-bezier(.22,.61,.36,1);
@@ -50,6 +55,35 @@ h1{margin:0;font-size:19px;letter-spacing:.13em;text-transform:uppercase;
 .dot{width:7px;height:7px;border-radius:50%;background:var(--dim);
      display:inline-block;margin-right:7px;vertical-align:1px}
 .dot.on{background:var(--green);box-shadow:0 0 9px var(--green)}
+
+/* ---- Local model stack: one row per cognitive role (SLM / LLM / VLM) ---- */
+/* Collapsed by default. The point is that the mixed-model architecture is
+   inspectable — the reader can confirm which model does which job, on-device. */
+#roster:empty{display:none}
+#roster{margin-top:14px;border-top:1px solid var(--line);padding-top:12px}
+#roster summary{font-family:var(--mono);font-size:11px;letter-spacing:.07em;
+  color:var(--muted);cursor:pointer;list-style:none;user-select:none}
+#roster summary::-webkit-details-marker{display:none}
+#roster summary::before{content:"▸ ";color:var(--dim)}
+#roster[open] summary::before{content:"▾ "}
+#roster summary b{color:var(--cyan);font-weight:600}
+#roster summary:hover{color:var(--ink)}
+.ros-list{margin-top:11px;display:flex;flex-direction:column;gap:7px}
+.ros-row{display:grid;grid-template-columns:44px minmax(140px,auto) 1fr;
+  gap:10px;align-items:baseline;font-size:12.5px}
+.ros-class{font-family:var(--mono);font-size:9.5px;font-weight:700;
+  letter-spacing:.08em;text-align:center;border-radius:4px;padding:2px 0;
+  border:1px solid var(--line)}
+.ros-slm{color:var(--green);background:#0d1a11}
+.ros-llm{color:var(--magenta);background:var(--magenta-tint)}
+.ros-vlm{color:var(--vision);background:var(--vision-tint)}
+.ros-model{font-family:var(--mono);font-size:11.5px;color:var(--cyan)}
+.ros-role{color:var(--ink)}
+.ros-note{grid-column:2/-1;font-size:11.5px;color:var(--dim)}
+@media (max-width:620px){
+  .ros-row{grid-template-columns:44px 1fr}
+  .ros-role{grid-column:2}
+}
 
 .controls{border:1px solid var(--line);border-radius:10px;background:var(--panel);
           padding:18px 20px;margin-bottom:22px;display:flex;gap:12px;
@@ -115,6 +149,23 @@ article{border:1px solid var(--line);border-radius:10px;background:var(--panel);
 .synthesis .region-name{color:var(--magenta)}
 .region-tag{font-family:var(--mono);font-size:10px;letter-spacing:.1em;
   text-transform:uppercase;color:var(--dim)}
+
+/* ---- Visual evidence: what the vision model read off the lead image ---- */
+/* A third, clearly-marked channel. Sits between grounded text and synthesis
+   because that is exactly what it is: evidence, but observed rather than read. */
+.region.visual{background:
+  linear-gradient(90deg,var(--vision-tint),transparent 60%);
+  box-shadow:inset 2px 0 0 var(--vision);border-top:1px solid var(--line)}
+.visual .region-name{color:var(--vision)}
+.vis-wrap{display:flex;gap:16px;align-items:flex-start}
+.vis-img{width:190px;flex:0 0 190px;aspect-ratio:16/10;object-fit:cover;
+  border-radius:7px;border:1px solid var(--line);background:var(--panel-2)}
+.vis-img.vis-broken{display:none}   /* hotlink blocked — keep the reading, drop the frame */
+.vis-text{margin:0;font-size:14.5px;color:var(--ink)}
+@media (max-width:620px){
+  .vis-wrap{flex-direction:column}
+  .vis-img{width:100%;flex:none}
+}
 
 .sect{font-family:var(--mono);font-size:11px;letter-spacing:.11em;
   text-transform:uppercase;color:var(--muted);margin:0 0 9px;
@@ -245,6 +296,8 @@ li::marker{color:var(--cyan)}
 /* Four honest states — each colour maps to exactly one meaning. */
 .scr-row.s-analysed .scr-mark,.scr-row.s-analysed .scr-state{color:var(--green)}
 .scr-row.s-analysed .scr-fill{background:var(--green)}
+.scr-row.s-near .scr-mark,.scr-row.s-near .scr-state{color:var(--vision)}
+.scr-row.s-near .scr-fill{background:var(--vision);opacity:.8}
 .scr-row.s-spare .scr-mark,.scr-row.s-spare .scr-state{color:var(--cyan)}
 .scr-row.s-spare .scr-fill{background:var(--cyan);opacity:.65}
 .scr-row.s-fallback .scr-mark,.scr-row.s-fallback .scr-state{color:var(--amber)}

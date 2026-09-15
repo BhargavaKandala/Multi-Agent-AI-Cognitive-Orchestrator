@@ -1,0 +1,22 @@
+# CPU-pinned vision-language model (VLM) for the engine's image-reading role.
+#
+# Why a pinned variant instead of plain `moondream`:
+#   * This machine's GPU runner is broken (the CUDA kernel image is invalid for
+#     this card), so any model that tries to offload layers crashes the run.
+#     `num_gpu 0` forces pure-CPU execution, which is the project's constraint
+#     anyway — every model is local and on-device.
+#   * `num_thread 8` matches the 8 PHYSICAL cores. Oversubscribing the 16 logical
+#     cores measurably slows CPU decode rather than speeding it up.
+#   * `num_ctx 2048` is deliberately small. Image tokens dominate a VLM prompt and
+#     the text instruction is three sentences, so a larger window would only cost
+#     RAM and time.
+#
+# Build (one-off):
+#   ollama create moondream-cpu -f models/moondream-cpu.Modelfile
+
+FROM moondream
+
+PARAMETER num_gpu 0
+PARAMETER num_thread 8
+PARAMETER num_ctx 2048
+PARAMETER temperature 0.1

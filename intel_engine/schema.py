@@ -49,6 +49,9 @@ class ProcessedArticle(BaseModel):
     published_at: str
     content: str
     doc_id: Optional[str] = None
+    # Lead image (og:image / NewsAPI urlToImage). Text-only retrieval throws this
+    # away; the vision layer (v0.10) reads it, so the pipeline now carries it.
+    image_url: Optional[str] = None
 
 
 # 2. Research Output Schema — the structured notes the research node must emit.
@@ -101,12 +104,32 @@ class Critique(BaseModel):
     )
 
 
+# 3b. Visual Evidence — what the vision model (VLM) saw in the article's lead
+# image. A news photo, chart or map often carries information the body text never
+# states ("how large was the crowd", "what does the trend line do"), so reading it
+# is a genuine second evidence channel rather than decoration. Kept as plain text
+# because small local VLMs follow prose instructions far more reliably than they
+# follow json_schema.
+class VisualEvidence(BaseModel):
+    image_url: str
+    description: str = Field(
+        description="What the vision model observed in the image, in plain prose."
+    )
+    model: str = Field(description="The VLM that produced the description.")
+    seconds: Optional[float] = Field(
+        default=None, description="Wall-clock time the description took."
+    )
+
+
 # 4. LangGraph Shared State — carried through the cognitive graph.
 # `user_query` keeps the original request in scope so every node stays on the
 # actual topic and can honour a forecast request, rather than analysing in a
 # vacuum. `critique` and `revision` support the self-correction cycle: the critic
 # writes its verdict into `critique`, and `revision` counts analysis passes so the
 # loop is bounded.
+# `visual` holds what the VLM read off the article's lead image, and `vision_ok`
+# is the caller's per-run budget switch — vision is the most expensive step on
+# CPU, so the API grants it to only the first few sources.
 class EngineState(TypedDict):
     user_query: str
     article: ProcessedArticle
@@ -114,3 +137,5 @@ class EngineState(TypedDict):
     final_analysis: Optional[str]
     critique: Optional[Critique]
     revision: int
+    visual: Optional[VisualEvidence]
+    vision_ok: bool

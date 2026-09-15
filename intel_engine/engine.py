@@ -4,6 +4,8 @@ from langgraph.graph import StateGraph, START, END
 from schema import EngineState, ResearchNotes, Critique
 from dotenv import load_dotenv
 
+import vision
+
 load_dotenv()
 
 # --- Self-critique loop (the "script -> agent" upgrade) ---
@@ -112,12 +114,47 @@ def get_llm(role: str = "reasoner"):
     return _build_chat(REASONER_PROVIDER, REASONER_MODEL, REASONER_MAX_TOKENS)
 
 
+# The model roster, as a first-class concept. The engine deliberately runs a
+# MIXED stack rather than one model for everything — each cognitive role gets the
+# smallest model that does its job well:
+#
+#   SLM (small language model, ~3B)  — high-frequency structured extraction. Runs
+#       on every source and every query plan, so speed matters more than depth.
+#   LLM (~8B)                        — the judgement roles: grading a brief for
+#       fabrication, and writing the prose. Depth matters more than speed, and a
+#       3B was measured and rejected for the critic (it over-flags valid analysis).
+#   VLM (vision-language, ~1.8B)     — reads the article's lead image.
+#
+# Every one of them is local, CPU-pinned and served by the same Ollama daemon over
+# the same OpenAI-compatible wire format. This table is what /api/health publishes
+# and what the console renders, so the claim "mixed local model stack" is
+# verifiable at a glance rather than asserted in a slide.
+def model_roster() -> list[dict]:
+    """The full local model stack, one row per cognitive role."""
+    return [
+        {"role": "Query planning + research notes", "key": "extractor",
+         "class": "SLM", "model": f"{EXTRACTOR_PROVIDER}:{EXTRACTOR_MODEL}",
+         "note": "high frequency — smallest model that holds the schema"},
+        {"role": "Fact-check / self-critique", "key": "critic",
+         "class": "LLM", "model": f"{CRITIC_PROVIDER}:{CRITIC_MODEL}",
+         "note": "judgement role — a 3B over-flags valid analysis"},
+        {"role": "Strategic brief + cross-source synthesis", "key": "reasoner",
+         "class": "LLM", "model": f"{REASONER_PROVIDER}:{REASONER_MODEL}",
+         "note": f"decode capped at {REASONER_MAX_TOKENS} tokens"},
+        {"role": "Lead-image evidence", "key": "vision",
+         "class": "VLM", "model": f"{vision.VISION_PROVIDER}:{vision.VISION_MODEL}",
+         "note": (f"up to {vision.VISION_MAX_IMAGES} image(s) per run"
+                  if vision.VISION_ENABLED else "disabled (VISION_ENABLED=0)")},
+    ]
+
+
 def active_models() -> dict:
     """What /api/health reports — proves which local models are wired in."""
     return {
         "extractor": f"{EXTRACTOR_PROVIDER}:{EXTRACTOR_MODEL}",
         "critic": f"{CRITIC_PROVIDER}:{CRITIC_MODEL}",
         "reasoner": f"{REASONER_PROVIDER}:{REASONER_MODEL}",
+        "vision": f"{vision.VISION_PROVIDER}:{vision.VISION_MODEL}",
         "reasoner_fallback": f"{REASONER_FALLBACK_PROVIDER}:{REASONER_FALLBACK_MODEL}",
         # Decode caps in effect (CPU speed lever); 0 = uncapped.
         "reasoner_max_tokens": REASONER_MAX_TOKENS,
@@ -125,6 +162,9 @@ def active_models() -> dict:
         # Self-correction: critic-grades-then-revises loop.
         "self_critique": (f"on · up to {CRITIQUE_MAX_REVISIONS} revision"
                           if SELF_CRITIQUE_ENABLED else "off"),
+        # Multimodal: does the engine read the article's picture too?
+        "vision_enabled": vision.VISION_ENABLED,
+        "roster": model_roster(),
     }
 
 
@@ -159,6 +199,37 @@ def _reason_invoke(prompt):
         return fallback.invoke(prompt)
 
 
+# Node 0: the vision pass — read the article's lead image before reasoning about
+# the article. It runs FIRST so everything downstream (research notes, brief,
+# critic) sees the picture as evidence alongside the text. Skipped silently when
+# vision is off, when this source is outside the run's image budget, or when the
+# publisher advertised no image — in which case the run is exactly as it was in
+# v0.9 and nothing is lost.
+def vision_node(state: EngineState) -> dict:
+    article = state["article"]
+    if not state.get("vision_ok", True) or not article.image_url:
+        return {"visual": None}
+    return {"visual": vision.describe_image(article.image_url)}
+
+
+def _visual_block(state: EngineState) -> str:
+    """Render the VLM's reading of the image for inclusion in a text prompt.
+
+    Returns "" when there is no visual evidence, so prompts stay identical to the
+    text-only versions and no model is told about an image that does not exist.
+    The provenance is stated explicitly ("described by a vision model") so the
+    reasoning layer treats it as an observation, not as the publisher's own words.
+    """
+    visual = state.get("visual")
+    if visual is None:
+        return ""
+    return (
+        f"\n    Visual evidence (the article's lead image, as read by a vision "
+        f"model — an observation of the picture, not text from the article):\n"
+        f"    {visual.description}\n"
+    )
+
+
 # Node 1: Step 3 — Intelligent Research
 def research_node(state: EngineState) -> dict:
     article = state["article"]
@@ -188,7 +259,7 @@ def research_node(state: EngineState) -> dict:
     Article Title: {article.title}
     Source: {article.source}
     Content: {article.content}
-    """
+    {_visual_block(state)}"""
 
     # This line is the actual call OUT to the Sarvam LLM over the internet. It
     # sends the prompt and gets structured notes back (or None if the model
@@ -250,7 +321,7 @@ def analysis_node(state: EngineState) -> dict:
     Raw Data:
     Title: {article.title}
     Content: {article.content}
-
+    {_visual_block(state)}
     Research Insights:
     {insights}
 
@@ -303,7 +374,11 @@ def critic_node(state: EngineState) -> dict:
     User's request: "{user_query}"
     Source title: {article.title}
     Source content: {article.content}
+    {_visual_block(state)}
     Research notes: {notes_txt}
+
+    IMPORTANT: the visual evidence above (if present) is part of the source. A
+    claim supported by what the image shows is GROUNDED, not fabricated.
 
     BRIEF under review:
     {brief}
@@ -331,13 +406,22 @@ def route_after_critic(state: EngineState) -> str:
 
 
 # Wiring the stages into a graph (this is the "LangGraph brain").
-# Linear base:  START -> research -> analysis -> END.
+# Linear base:  START -> [vision] -> research -> analysis -> END.
 # With self-critique ON, analysis -> critic -> (loop back to analysis | END). That
 # loop is the first real use of the cycle LangGraph was chosen for.
+# The vision node is added only when the vision layer is enabled, so a text-only
+# deployment compiles the exact same graph it always did.
 workflow = StateGraph(EngineState)
 workflow.add_node("intelligent_research", research_node)
 workflow.add_node("insight_analysis", analysis_node)
-workflow.add_edge(START, "intelligent_research")
+
+if vision.VISION_ENABLED:
+    workflow.add_node("visual_reading", vision_node)
+    workflow.add_edge(START, "visual_reading")
+    workflow.add_edge("visual_reading", "intelligent_research")
+else:
+    workflow.add_edge(START, "intelligent_research")
+
 workflow.add_edge("intelligent_research", "insight_analysis")
 
 if SELF_CRITIQUE_ENABLED:
@@ -377,8 +461,14 @@ def synthesize_across_sources(user_query: str, sources: list[dict]) -> str:
     blocks = []
     for s in sources:
         n = s.get("notes") or {}
+        # Carry the image reading through to the consolidated brief, so a point
+        # that was only visible in a photo or chart can still be cited.
+        v = s.get("visual") or {}
+        visual_line = (f"  Lead image (read by vision model): {v.get('description')}\n"
+                       if v.get("description") else "")
         blocks.append(
             f"[Source {s['index']}] {s.get('title', '')} — {s.get('source', '')}\n"
+            f"{visual_line}"
             f"  Trends: {n.get('identified_trends')}\n"
             f"  Institutions: {n.get('involved_institutions')}\n"
             f"  Policy: {n.get('policy_implications')}\n"

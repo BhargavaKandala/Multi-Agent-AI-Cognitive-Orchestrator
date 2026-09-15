@@ -29,6 +29,7 @@ from engine import (research_engine, synthesize_across_sources, active_models,
 from query_planner import plan_search
 from schema import ProcessedArticle
 import relevance
+import vision
 import store
 
 # How many extra candidates to retrieve beyond `count` so the relevance gate has
@@ -44,7 +45,7 @@ app = FastAPI(
         "Deterministic data pipeline (Steps 1-2) feeding a LangGraph "
         "cognitive engine (Steps 3-4)."
     ),
-    version="0.9",
+    version="0.10",
 )
 
 # Serve the split-out console assets (styles.css, app.js) referenced by
@@ -162,10 +163,12 @@ def _execute(run_id: str, query: str, count: int):
         if candidates:
             kept, rel_report = relevance.filter_relevant(candidates, plan, keep=count)
             articles = pipeline.enrich(kept)   # full-text only the on-topic winners
+            near = rel_report.get("near", 0)
             _publish(run_id, relevance=rel_report,
                      stage=(f"Screened {rel_report['evaluated']} sources → "
-                            f"analysing {rel_report['analysed']} on-topic, "
-                            f"dropped {rel_report['dropped']} off-topic"))
+                            f"analysing {rel_report['analysed']} on-topic"
+                            + (f" + {near} near match" if near else "")
+                            + f", dropped {rel_report['dropped']} off-topic"))
         else:
             articles = []
         fetch_ms = (time.perf_counter() - t0) * 1000
@@ -199,7 +202,15 @@ def _execute(run_id: str, query: str, count: int):
 
     # Steps 3 & 4 — non-deterministic cognition, one article at a time.
     for idx, article in enumerate(articles, 1):
-        _publish(run_id, stage=f"Analysing source {idx} of {len(articles)}")
+        # Vision budget: reading an image is the most expensive single step on a
+        # CPU-only box, so only the first VISION_MAX_IMAGES sources get one. This
+        # bounds vision's cost to a constant per run instead of letting it scale
+        # with source count — the difference between a demo and a coffee break.
+        vision_ok = vision.VISION_ENABLED and idx <= vision.VISION_MAX_IMAGES
+        stage = f"Analysing source {idx} of {len(articles)}"
+        if vision_ok and article.image_url:
+            stage += " (reading its image)"
+        _publish(run_id, stage=stage)
 
         record = {
             "index": idx,
@@ -208,6 +219,8 @@ def _execute(run_id: str, query: str, count: int):
             "source": article.source,
             "url": article.url,
             "published_at": article.published_at,
+            "image_url": article.image_url,    # lead image the VLM was offered
+            "visual": None,                    # what the VLM actually read off it
             "notes": None,
             "analysis": None,
             "critique": None,                  # self-critic's verdict on the brief
@@ -228,7 +241,12 @@ def _execute(run_id: str, query: str, count: int):
                 "final_analysis": None,     # filled by the analysis stage
                 "critique": None,           # filled by the self-critic
                 "revision": 0,              # analysis-pass counter (bounds the loop)
+                "visual": None,             # filled by the vision node
+                "vision_ok": vision_ok,     # this source's share of the image budget
             })
+            # What the vision model read off the lead image, if it looked at all.
+            visual = output.get("visual")
+            record["visual"] = visual.model_dump() if visual else None
             notes = output["research_notes"]
             record["notes"] = notes.model_dump() if notes else None
             record["analysis"] = screen_output(output["final_analysis"] or "")

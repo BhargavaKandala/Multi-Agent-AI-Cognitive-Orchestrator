@@ -79,6 +79,29 @@ function critFindings(a){
     + "</div>";
 }
 
+// Visual evidence: what the local vision model (VLM) read off the article's lead
+// image. Shown as its own region — the thumbnail beside the model's reading —
+// because it is a SECOND evidence channel, not decoration. Rendered only when the
+// VLM actually returned something informative; a missing or uninformative image
+// leaves the card exactly as it was before the vision layer existed.
+function visualEvidence(a){
+  const v = a.visual;
+  if (!v || !v.description) return "";
+  const img = a.image_url
+    ? '<img class="vis-img" src="' + esc(a.image_url) + '" alt="Lead image of this article"'
+      + ' loading="lazy" referrerpolicy="no-referrer"'
+      + ' onerror="this.classList.add(\'vis-broken\')">'
+    : "";
+  const secs = v.seconds != null ? esc(String(v.seconds)) + "s · " : "";
+  return '<section class="region visual">'
+    + '<div class="region-head"><span class="region-name">Read from the image</span>'
+    + '<span class="region-tag">vision model</span>'
+    + '<span class="tag">' + secs + esc((v.model || "").split(":").pop()) + "</span></div>"
+    + '<div class="vis-wrap">' + img
+    + '<p class="vis-text">' + esc(v.description) + "</p></div>"
+    + "</section>";
+}
+
 // Build one result card from a single source's finished data (`a`). Pure
 // display: takes the notes + brief the server sent back and turns them into HTML.
 //
@@ -117,6 +140,8 @@ function card(a){
             + esc(uncertainty) + "</div>"
           : "")
       + "</section>"
+      // ---- Region 1b: what the vision model read off the lead image ----
+      + visualEvidence(a)
       // ---- Region 2: the model's interpretation, marked as such ----
       + '<section class="region synthesis">'
       + '<div class="region-head"><span class="region-name">Engine synthesis</span>'
@@ -222,6 +247,9 @@ function renderTimeline(articles){
 // low confidence), dropped (below threshold, off-topic).
 const SCR_STATE = {
   analysed: { cls: "s-analysed", mark: "✓", label: "analysed" },
+  // Below the absolute bar, but close enough to the best result to fill a
+  // shortfall in the requested source count. Analysed, and marked as such.
+  near:     { cls: "s-near",     mark: "≈", label: "near match · analysed" },
   spare:    { cls: "s-spare",    mark: "○", label: "on-topic · spare" },
   fallback: { cls: "s-fallback", mark: "⚠", label: "best available" },
   dropped:  { cls: "s-dropped",  mark: "✕", label: "off-topic" },
@@ -407,4 +435,27 @@ fetch("/api/health").then(r => r.json()).then(h => {
   var ds = h.dataset || {};
   $("prov").textContent = (m.reasoner || "?") + "  ·  dataset: "
     + (ds.documents || 0) + " docs";
+  renderRoster(m.roster);
 }).catch(() => { $("prov").textContent = "engine offline"; });
+
+// The local model stack, one row per cognitive role. The engine runs a MIXED
+// roster — a small model (SLM) for the high-frequency extraction, a larger one
+// (LLM) for the judgement roles, and a vision model (VLM) for the images — so
+// showing it makes that architecture verifiable rather than merely claimed.
+// Collapsed by default: it is evidence, not the main event.
+function renderRoster(roster){
+  const box = $("roster");
+  if (!box || !roster || !roster.length) return;
+  const rows = roster.map(r =>
+    '<div class="ros-row">'
+    + '<span class="ros-class ros-' + esc((r["class"] || "").toLowerCase()) + '">'
+    + esc(r["class"]) + "</span>"
+    + '<span class="ros-model">' + esc(r.model) + "</span>"
+    + '<span class="ros-role">' + esc(r.role) + "</span>"
+    + '<span class="ros-note">' + esc(r.note) + "</span>"
+    + "</div>").join("");
+  box.innerHTML =
+    "<summary>Local model stack &middot; <b>" + roster.length + " roles</b>, "
+    + "all on-device</summary>"
+    + '<div class="ros-list">' + rows + "</div>";
+}

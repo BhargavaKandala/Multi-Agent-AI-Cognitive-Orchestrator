@@ -30,6 +30,28 @@ from schema import ProcessedArticle, SearchPlan
 # via .env without a code change.
 RELEVANCE_MIN = float(os.getenv("RELEVANCE_MIN", "0.30"))
 
+# Relative top-up band. The absolute threshold alone proved too blunt: because
+# scores are specificity-weighted, they are relative to the candidate set, so a
+# fixed bar admits a different share of results for every query. In practice a
+# request for 3 sources routinely came back with 1 analysed and 4 dropped at
+# 0.25-0.29 — articles that were plainly on topic, and whose loss starved the
+# cross-source synthesis step of the 2+ sources it needs to run at all.
+#
+# So: articles clearing RELEVANCE_MIN are admitted as before. If that leaves
+# FEWER than the caller asked for, the shortfall is topped up with the next-best
+# articles scoring at least RELEVANCE_BAND x the threshold — never below
+# RELEVANCE_FLOOR, so an article matching nothing is still dropped. Topped-up
+# articles are reported with their own status ("near") so the console never
+# presents a relative admission as if it had cleared the absolute bar.
+#
+# The band is a fraction of the THRESHOLD, not of the best score in the set. Keyed
+# to the best score it behaved erratically — one dominant match pushed the bar up
+# and the top-up silently never fired — whereas the threshold is precisely the
+# line that defines "on topic", so a fixed fraction of it is predictable and
+# explainable to a reader looking at the panel.
+RELEVANCE_BAND = float(os.getenv("RELEVANCE_BAND", "0.6"))
+RELEVANCE_FLOOR = float(os.getenv("RELEVANCE_FLOOR", "0.15"))
+
 # Generic filler that carries no topic signal. Stripped from the search plan so a
 # query like "latest India semiconductor policy developments" reduces to the
 # terms that actually discriminate: {india, semiconductor, policy}.
@@ -136,9 +158,12 @@ def filter_relevant(
 ) -> tuple[list[ProcessedArticle], dict]:
     """Screen retrieved articles down to the on-topic ones to analyse.
 
-    Each article gets one of four honest states, so the UI never shows two
+    Each article gets one of five honest states, so the UI never shows two
     identical situations in different colours:
       * ``analysed`` — cleared the bar and within the requested source count.
+      * ``near``     — did NOT clear the absolute bar, but scored close enough to
+                        the best result to fill a shortfall in the requested count
+                        (see RELEVANCE_BAND). Analysed, and labelled as a near match.
       * ``spare``    — cleared the bar but beyond the source count (on-topic,
                         simply not needed for this run).
       * ``fallback`` — kept only because *nothing* cleared the bar; the best of a
@@ -146,7 +171,7 @@ def filter_relevant(
       * ``dropped``  — below the bar (off-topic).
 
     Returns (articles_to_analyse, report). ``report`` is a JSON-safe summary the
-    UI renders. Only the ``analysed`` articles are returned for cognition.
+    UI renders. Both ``analysed`` and ``near`` articles are returned for cognition.
     """
     threshold = RELEVANCE_MIN if min_score is None else min_score
     signal = plan_signal_terms(plan)
@@ -157,17 +182,29 @@ def filter_relevant(
 
     passed = [t for t in scored if t[1] >= threshold]
     fallback = not passed
+    near: list = []
     if fallback:
         analysed = scored[:keep_at_least]                  # never zero-out a run
         spare: list = []
     else:
         analysed = passed[:keep] if keep is not None else passed
         spare = passed[len(analysed):]
+        # Top-up: the caller asked for more sources than cleared the bar, and
+        # there are strong-relative candidates sitting just underneath it.
+        if keep is not None and len(analysed) < keep:
+            band_bar = max(RELEVANCE_BAND * threshold, RELEVANCE_FLOOR)
+            shortfall = keep - len(analysed)
+            near = [t for t in scored
+                    if t[1] < threshold and t[1] >= band_bar][:shortfall]
+            analysed = analysed + near
 
     analysed_ids = {id(t[0]) for t in analysed}
     spare_ids = {id(t[0]) for t in spare}
+    near_ids = {id(t[0]) for t in near}
 
     def _status(art) -> str:
+        if id(art) in near_ids:
+            return "near"
         if id(art) in analysed_ids:
             return "fallback" if fallback else "analysed"
         if id(art) in spare_ids:
@@ -176,9 +213,13 @@ def filter_relevant(
 
     report = {
         "threshold": round(threshold, 2),
+        "near": len(near),
         "signal_terms": sorted(signal),
         "evaluated": len(articles),
-        "analysed": len(analysed),
+        # `analysed` counts only the ones that cleared the absolute bar; the
+        # topped-up ones are counted separately under `near` so the two are never
+        # conflated in the report.
+        "analysed": len(analysed) - len(near),
         "spare": len(spare),
         "dropped": sum(1 for (a, _s, _m) in scored if _status(a) == "dropped"),
         "fallback": fallback,

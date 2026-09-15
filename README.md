@@ -66,7 +66,10 @@ MapReduce applies static functions to data chunks in parallel — deterministic 
 ├── intel_engine/        # Core Intelligence Engine
 │   ├── query_planner.py      # Cognitive query understanding (Step 0)
 │   ├── pipeline.py           # Deterministic, query-driven retrieval (Steps 1-2)
+│   ├── relevance.py          # Deterministic relevance gate (screens before cognition)
 │   ├── engine.py             # LangGraph cognitive engine (Steps 3-4)
+│   ├── vision.py             # Local VLM: reads each article's lead image
+│   ├── store.py              # SQLite provenance + training dataset
 │   ├── schema.py             # Pydantic models and shared graph state
 │   ├── api.py                # FastAPI service layer + guardrail chokepoint
 │   ├── main.py               # CLI entry point (demo fallback)
@@ -75,6 +78,7 @@ MapReduce applies static functions to data chunks in parallel — deterministic 
 │       ├── index.html        #   structure
 │       ├── styles.css        #   presentation
 │       └── app.js            #   behaviour (HTTP client)
+├── models/                   # Ollama Modelfiles for the CPU-pinned local models
 ├── architecture.md           # Bottom-up architecture + block diagram
 ├── explanation.md            # Plain-language walkthrough (input→output, file by file)
 ├── local_model.md            # Local sarvam-30b + fine-tuning plan
@@ -214,7 +218,8 @@ Recorded honestly, with the intended fix.
 3. ~~Structured brief + visual dashboard~~ (done, v0.6 — facts-vs-synthesis, uncertainty note, source timeline)
 4. ~~Cyclic Researcher ↔ Critic loop~~ (done, v0.8 — self-critique: critic grades the brief, loops back to rewrite on caught fabrication)
 5. ~~Cross-source synthesis + citations~~ (done, v0.9 — one consolidated brief over all sources, every claim tagged `[Source N]` and click-traceable)
-6. Full multi-agent decomposition: Retriever · Researcher · Verifier · Analyst · Critic
+6. ~~Multimodal reading — SLM + LLM + VLM~~ (done, v0.10 — a local vision model reads each article's lead image as a second evidence channel, feeding notes, brief, critic and synthesis)
+7. Full multi-agent decomposition: Retriever · Researcher · Verifier · Analyst · Critic
 
 ---
 

@@ -28,6 +28,12 @@ analysing off-topic sources), (b) make it **fast enough to demo on CPU**, and
 | 4 | ✅ **Cross-source synthesis + citations** (done, v0.9) | One consolidated brief over all sources, each claim tagged `[Source N]` and click-traceable to its card. Adds a "tensions or gaps" section a per-source summary cannot produce. | Uses local model (1 extra call/run) | ~~3–4 d~~ done |
 | 5 | **Hardening + dashboard delight pass + demo dry-run** | Empty/error states, final motion polish (genjutsu), docs, rehearsal. | No | 2–3 d |
 
+**Added after the plan was written (v0.10, 15 Sep):** multimodal reading (a local
+VLM reads each article's lead image as a second evidence channel, and the model
+roster becomes an explicit SLM/LLM/VLM split), plus a **retrieval defect fix** —
+aggregator links were resolving to the aggregator's own JavaScript, which the
+full-text step was accepting as the article body. See `CONTEXT.md` for both.
+
 Total: **10–15 working days** → fits the 2–3 week window with a small buffer.
 
 ---
