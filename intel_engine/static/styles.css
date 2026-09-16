@@ -43,8 +43,13 @@ header{border:1px solid var(--line);border-radius:10px;background:var(--panel);
        padding:20px 24px;margin-bottom:22px;position:relative;overflow:hidden}
 /* Intentional brand spine (not a card side-tab): the cyan→magenta gradient is
    the system's two halves — deterministic data (cyan) and cognition (magenta). */
+/* The rail doubles as the run's progress indicator: --prog (0-1) is set from
+   app.js as the pipeline advances, so "how much is left" is readable without
+   adding new chrome. Idle is 1, which is exactly the original brand spine. */
 header::before{content:"";position:absolute;inset:0 auto 0 0;width:3px;
-               background:linear-gradient(180deg,var(--cyan),var(--magenta))}
+               background:linear-gradient(180deg,var(--cyan),var(--magenta));
+               transform:scaleY(var(--prog,1));transform-origin:top center;
+               transition:transform .5s var(--ease)}
 h1{margin:0;font-size:19px;letter-spacing:.13em;text-transform:uppercase;
    font-family:var(--mono);color:#fff}
 .sub{color:var(--muted);font-size:13px;margin-top:5px}
@@ -116,13 +121,13 @@ button:disabled{background:var(--line);color:var(--dim);cursor:not-allowed}
 /* A run that finished with nothing to analyse. Says so, and says what to try. */
 .empty{border:1px solid var(--line);border-radius:10px;background:var(--panel);
   box-shadow:inset 2px 0 var(--amber);padding:20px;font-family:var(--mono);
-  font-size:13.5px;color:var(--ink);animation:in .35s var(--ease)}
+  font-size:13.5px;color:var(--ink);animation:panelIn .24s var(--ease)}
 .empty-hint{margin-top:7px;font-family:var(--sans);font-size:13.5px;
   color:var(--muted);max-width:62ch;line-height:1.55}
 
 .planbox{border:1px solid var(--line);box-shadow:inset 2px 0 var(--cyan);
   border-radius:8px;background:var(--panel-2);padding:13px 17px;margin-bottom:20px;
-  animation:in .35s var(--ease)}
+  animation:panelIn .24s var(--ease)}
 .planrow{font-family:var(--mono);font-size:12.5px;margin:5px 0;color:var(--muted)}
 .plabel{display:inline-block;min-width:96px;vertical-align:top;color:var(--dim);
   text-transform:uppercase;letter-spacing:.08em;font-size:10.5px}
@@ -131,9 +136,22 @@ button:disabled{background:var(--line);color:var(--dim);cursor:not-allowed}
 .spin{display:inline-block;animation:sp 1s steps(8) infinite;margin-right:9px;color:var(--cyan)}
 @keyframes sp{to{transform:rotate(360deg)}}
 
+/* Enter weights encode hierarchy: a STATUS panel arrives lightly (240ms, 6px),
+   a FINDING arrives with more weight (380ms, 13px + a hair of scale). The
+   difference is felt rather than read, and it matches the colour hierarchy the
+   card regions already use. */
 article{border:1px solid var(--line);border-radius:10px;background:var(--panel);
-  margin-bottom:18px;overflow:hidden;animation:in .35s ease}
-@keyframes in{from{opacity:0;transform:translateY(9px)}}
+  margin-bottom:18px;overflow:hidden;position:relative;
+  animation:resultIn .38s var(--ease)}
+@keyframes panelIn{from{opacity:0;transform:translateY(6px)}}
+@keyframes resultIn{from{opacity:0;transform:translateY(13px) scale(.985)}}
+
+/* A clicked citation (or timeline node) jumps here — the flash tells the reader
+   where they landed. Composite-only: an overlay's opacity, not the card's colour. */
+article::after{content:"";position:absolute;inset:0;background:var(--cyan);
+  opacity:0;pointer-events:none}
+article.flash::after{animation:flash .5s var(--ease)}
+@keyframes flash{0%{opacity:0}20%{opacity:.14}100%{opacity:0}}
 .a-head{padding:16px 20px;border-bottom:1px solid var(--line);background:var(--panel-2)}
 .a-idx{font-family:var(--mono);font-size:11px;color:var(--magenta);letter-spacing:.12em}
 .a-title{font-size:16px;font-weight:600;margin:5px 0 7px;color:#fff}
@@ -227,7 +245,7 @@ li::marker{color:var(--cyan)}
 /* ---- Source timeline (inline SVG) ---- */
 #timeline:empty{display:none}
 #timeline{border:1px solid var(--line);border-radius:10px;background:var(--panel);
-  padding:14px 18px 6px;margin-bottom:20px;animation:in .35s var(--ease)}
+  padding:14px 18px 6px;margin-bottom:20px;animation:panelIn .24s var(--ease)}
 .tl-head{display:flex;align-items:baseline;justify-content:space-between;
   margin-bottom:2px}
 .tl-title{font-family:var(--mono);font-size:11px;letter-spacing:.11em;
@@ -248,7 +266,7 @@ li::marker{color:var(--cyan)}
 #synthesis:empty{display:none}
 #synthesis{border:1px solid var(--line);border-radius:10px;background:var(--panel);
   padding:0 0 4px;margin-bottom:20px;overflow:hidden;
-  box-shadow:inset 3px 0 var(--magenta);animation:in .35s var(--ease)}
+  box-shadow:inset 3px 0 var(--magenta);animation:resultIn .38s var(--ease)}
 .syn-head{display:flex;align-items:baseline;gap:10px;padding:14px 20px;
   border-bottom:1px solid var(--line);background:
   linear-gradient(90deg,var(--magenta-tint),transparent 70%)}
@@ -270,11 +288,55 @@ li::marker{color:var(--cyan)}
   line-height:1.5;transition:background .15s var(--ease)}
 .cite:hover{background:#123;color:#7fe9ef}
 
+/* ---- Evidence map: actors × sources, computed from the extracted notes ---- */
+/* Deliberately a MATRIX, not a network diagram: at projector distance a filled
+   cell is unambiguous, whereas crossing edges are not. Corroborated rows sit at
+   the top because the ranking is itself the finding. */
+#evidence:empty{display:none}
+#evidence{border:1px solid var(--line);border-radius:10px;background:var(--panel);
+  box-shadow:inset 3px 0 var(--green);margin-bottom:20px;overflow:hidden;
+  animation:resultIn .38s var(--ease)}
+.ev-head{display:flex;align-items:baseline;gap:10px;flex-wrap:wrap;padding:14px 20px;
+  border-bottom:1px solid var(--line);
+  background:linear-gradient(90deg,#0d1a11,transparent 70%)}
+.ev-title{font-family:var(--mono);font-size:13px;font-weight:700;letter-spacing:.08em;
+  text-transform:uppercase;color:var(--green)}
+.ev-tag{font-family:var(--mono);font-size:10px;letter-spacing:.1em;
+  text-transform:uppercase;color:var(--dim)}
+.ev-sum{font-family:var(--mono);font-size:11.5px;color:var(--muted);margin-left:auto}
+.ev-sum b{color:var(--green)}
+.ev-grid{padding:12px 20px 16px;overflow-x:auto}
+.ev-row{display:grid;grid-template-columns:minmax(0,1fr) auto 26px;gap:14px;
+  align-items:center;padding:5px 0;font-size:13px;
+  animation:rowIn .26s var(--ease) backwards;
+  animation-delay:calc(var(--i, 0) * 40ms)}
+.ev-row + .ev-row{border-top:1px solid #172130}
+.ev-hrow{animation:none;color:var(--dim);font-family:var(--mono);font-size:10.5px;
+  letter-spacing:.08em;text-transform:uppercase;padding-bottom:7px}
+.ev-name{color:var(--muted);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+/* A corroborated actor is the signal — give it the weight. */
+.ev-row.corr .ev-name{color:#fff;font-weight:600}
+.ev-cells{display:flex;gap:7px}
+.ev-col{width:26px;text-align:center;font-family:var(--mono);position:relative}
+.ev-eye{position:absolute;top:-7px;right:-1px;font-size:8px;color:var(--vision);
+  font-style:normal}
+.ev-cell{width:26px;height:16px;border-radius:4px;border:1px solid var(--line);
+  background:var(--bg);display:block}
+.ev-cell.on{background:#1d3a26;border-color:#2c5c3c;cursor:pointer;
+  transition:background .12s var(--ease),transform .12s var(--ease)}
+.ev-row.corr .ev-cell.on{background:var(--green);border-color:var(--green)}
+.ev-cell.on:hover{transform:translateY(-1px);background:#5cf294}
+.ev-cell.on:focus-visible{outline:2px solid var(--cyan);outline-offset:2px}
+.ev-n{font-family:var(--mono);font-size:11.5px;color:var(--dim);text-align:right;
+  font-variant-numeric:tabular-nums}
+.ev-row.corr .ev-n{color:var(--green)}
+.ev-more{padding:0 20px 14px;font-family:var(--mono);font-size:10.5px;color:var(--dim)}
+
 /* ---- Relevance gate (which sources were kept vs dropped before analysis) ---- */
 #screen:empty{display:none}
 #screen{border:1px solid var(--line);box-shadow:inset 2px 0 var(--green);
   border-radius:8px;background:var(--panel-2);padding:13px 17px;margin-bottom:20px;
-  animation:in .35s var(--ease)}
+  animation:panelIn .24s var(--ease)}
 .scr-head{display:flex;align-items:baseline;justify-content:space-between;
   gap:12px;flex-wrap:wrap;margin-bottom:9px}
 .scr-title-main{font-family:var(--mono);font-size:11px;letter-spacing:.11em;
@@ -288,7 +350,13 @@ li::marker{color:var(--cyan)}
 /* One row per retrieved source: mark · source · headline · score bar · score · state */
 .scr-row{display:grid;
   grid-template-columns:16px 108px minmax(0,1fr) 80px 38px 104px;
-  align-items:center;gap:10px;padding:6px 0;font-size:13px}
+  align-items:center;gap:10px;padding:6px 0;font-size:13px;
+  /* Rows arrive best-first, so the cascade reads as the ranking being applied.
+     --i is set inline per row (see app.js): a CSS stagger over a list whose
+     length is only known at runtime, with no JS timing loop and no dependency. */
+  animation:rowIn .26s var(--ease) backwards;
+  animation-delay:calc(var(--i, 0) * 40ms)}
+@keyframes rowIn{from{opacity:0;transform:translateY(5px)}}
 .scr-row + .scr-row{border-top:1px solid #172130}
 .scr-mark{font-family:var(--mono);font-weight:700;text-align:center}
 .scr-src{font-family:var(--mono);font-size:11.5px;color:var(--muted);
@@ -296,8 +364,16 @@ li::marker{color:var(--cyan)}
 .scr-title{color:var(--ink);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 .scr-bar{height:6px;border-radius:3px;background:var(--bg);
   border:1px solid var(--line);overflow:hidden}
-.scr-fill{display:block;height:100%;background:var(--muted);
-  transition:width .4s var(--ease)}
+/* The bar filling IS the scoring, so it has to animate. It previously carried a
+   width transition that could never fire — the final width was written inline in
+   the same innerHTML that created the element, so there was no previous value to
+   transition from. Now it rests at --w and scales up to it from zero, in step
+   with its row, on a composite-only transform. */
+.scr-fill{display:block;height:100%;background:var(--muted);width:var(--w, 0%);
+  transform-origin:left center;
+  animation:barFill .42s var(--ease) backwards;
+  animation-delay:calc(var(--i, 0) * 40ms)}
+@keyframes barFill{from{transform:scaleX(0)}}
 .scr-score{font-family:var(--mono);font-size:11.5px;color:var(--muted);text-align:right}
 .scr-state{font-family:var(--mono);font-size:10px;letter-spacing:.05em;
   text-transform:uppercase;text-align:right;color:var(--dim)}

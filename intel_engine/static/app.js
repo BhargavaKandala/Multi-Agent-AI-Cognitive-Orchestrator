@@ -50,6 +50,21 @@ function md(text){
   return out.join("");
 }
 
+// Jump to a source card and acknowledge the arrival. Without the flash, clicking
+// a citation moves the page and leaves the reader to re-find their place — the
+// jump is the whole point of a citation, so the destination has to announce
+// itself. The class is removed on animationend so it can fire again.
+function jumpToSource(idx){
+  const card = $("src-" + idx);
+  if (!card) return;
+  card.scrollIntoView({ behavior: "smooth", block: "center" });
+  card.classList.remove("flash");
+  void card.offsetWidth;                  // force reflow so a repeat click replays it
+  card.classList.add("flash");
+  card.addEventListener("animationend", () => card.classList.remove("flash"),
+                        { once: true });
+}
+
 const bullets = items => (items && items.length)
   ? "<ul>" + items.map(i => "<li>" + esc(i) + "</li>").join("") + "</ul>"
   : '<div class="none">None identified</div>';
@@ -229,8 +244,7 @@ function renderTimeline(articles){
 
   // Click / Enter a node to jump to its result card.
   box.querySelectorAll(".tl-node").forEach(node => {
-    const go = () => { const c = $("src-" + node.dataset.idx);
-      if (c) c.scrollIntoView({ behavior: "smooth", block: "center" }); };
+    const go = () => jumpToSource(node.dataset.idx);
     node.addEventListener("click", go);
     node.addEventListener("keydown", e => { if (e.key === "Enter" || e.key === " ") { e.preventDefault(); go(); } });
   });
@@ -259,15 +273,19 @@ function renderScreen(rel){
   const box = $("screen");
   if (!rel || !rel.items || !rel.items.length){ box.innerHTML = ""; return; }
   const terms = (rel.signal_terms || []).map(t => '<span class="chip">' + esc(t) + "</span>").join(" ");
-  const rows = rel.items.map(it => {
+  const rows = rel.items.map((it, i) => {
     const st = SCR_STATE[it.status] || SCR_STATE.dropped;
     const pct = Math.round((it.score || 0) * 100);
     const matched = (it.matched && it.matched.length) ? it.matched.join(", ") : "no signal terms";
-    return '<div class="scr-row ' + st.cls + '">'
+    // `--i` is the stagger index: rows are already sorted best-first, so the
+    // cascade reads as the ranking being applied. `--w` is the bar's resting
+    // width, which the fill animation scales up to from zero. Capped at 10 so a
+    // long candidate list can't grow an unbounded tail of delays.
+    return '<div class="scr-row ' + st.cls + '" style="--i:' + Math.min(i, 10) + '">'
       + '<span class="scr-mark" aria-hidden="true">' + st.mark + "</span>"
       + '<span class="scr-src">' + esc(it.source || "source") + "</span>"
       + '<span class="scr-title">' + esc(it.title || "") + "</span>"
-      + '<span class="scr-bar"><span class="scr-fill" style="width:' + pct + '%"></span></span>'
+      + '<span class="scr-bar"><span class="scr-fill" style="--w:' + pct + '%"></span></span>'
       + '<span class="scr-score">' + pct + "%</span>"
       + '<span class="scr-state">' + st.label + "</span>"
       + '<span class="scr-matched" title="matched plan terms">matched: ' + esc(matched) + "</span>"
@@ -306,11 +324,29 @@ function renderSynthesis(text){
     + '<div class="syn-body">' + html + "</div>";
   // Wire each citation chip to scroll to its source card.
   box.querySelectorAll(".cite").forEach(b => {
-    b.addEventListener("click", () => {
-      const c = $("src-" + b.dataset.idx);
-      if (c) c.scrollIntoView({ behavior: "smooth", block: "center" });
-    });
+    b.addEventListener("click", () => jumpToSource(b.dataset.idx));
   });
+}
+
+// Determinate progress, drawn on the header's existing brand rail rather than as
+// new chrome. A run on CPU takes minutes, so "how much is left" is real
+// information, not decoration — the rail fills as the pipeline advances and the
+// audience can see the end coming. Milestones are weighted by how long each
+// phase actually takes: understanding and retrieval are quick, per-source
+// cognition dominates, synthesis is one more call.
+function runProgress(run){
+  if (run.status === "done" || run.status === "error") return 1;
+  const total = run.total || 0;
+  const done = (run.articles || []).length;
+  if (total && done >= total) return 0.92;        // into cross-source synthesis
+  if (total) return 0.20 + 0.72 * (done / total);
+  if (run.relevance) return 0.20;
+  if (run.plan) return 0.10;
+  return 0.04;
+}
+
+function setProgress(fraction){
+  document.querySelector("header").style.setProperty("--prog", fraction);
 }
 
 // The one-line verdict above the results: in progress, finished, or failed.
@@ -350,6 +386,124 @@ function renderStatus(run){
   st.innerHTML = "⚠ " + esc(run.stage || "Run failed")
     + '<div class="meta">' + esc(run.error || "No further detail available.")
     + "</div>";
+}
+
+// ===== Evidence map: which actors are corroborated across sources =====
+//
+// A computed visual, not a generated one. Every mark is derived from entities the
+// extractor already pulled out of the articles, so each cell traces back to a real
+// source and is clickable. Nothing here is invented, and no model runs to draw it —
+// which is the whole point: a synthetic picture in an intelligence product would be
+// the one element on screen that cannot be cited.
+//
+// What it answers: "who appears in more than one source?" — corroboration is the
+// thing a per-source summary structurally cannot show.
+
+// Fold case and punctuation variants together ("Indian government" / "Indian
+// Government") so the same actor is not counted as two.
+function entityKey(name){
+  return (name || "").toLowerCase().replace(/[.,;:]+$/, "").replace(/\s+/g, " ").trim();
+}
+
+// The extractor sometimes returns the PUBLISHER as an involved institution
+// ("ET CIO", "YourStory.com"). Reporting the outlet as an actor in its own story
+// would be a false claim, so publisher self-references are dropped.
+//
+// The matching is deliberately conservative. A bare substring test looks correct
+// and is not: a source abbreviated "ET" would silently swallow "budget", "fleet"
+// and "internet", quietly deleting real actors from the map — a far worse error
+// than leaving one publisher in. So containment must fall on word boundaries, and
+// the matched part must be long enough that it cannot be a coincidence.
+const _TLD = /\.(com|in|org|net|co\.in)$/;
+const _reEscape = s => s.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+
+function isPublisherSelfReference(entityKeyStr, sourceName){
+  const src = entityKey(sourceName).replace(_TLD, "");
+  const bare = (entityKeyStr || "").replace(_TLD, "");
+  if (!src || !bare) return false;
+  if (bare === src) return true;
+  const [shorter, longer] = bare.length < src.length ? [bare, src] : [src, bare];
+  if (shorter.length < 4) return false;          // too short to be conclusive
+  return new RegExp("(^|\\s)" + _reEscape(shorter) + "($|\\s)").test(longer);
+}
+
+function buildEvidence(articles){
+  const map = new Map();          // key -> { label, sources:Set, forms:Map }
+  (articles || []).forEach(a => {
+    if (a.error) return;
+    const seen = new Set();       // one vote per source, however often it repeats
+    ((a.notes || {}).involved_institutions || []).forEach(raw => {
+      const key = entityKey(raw);
+      if (key.length < 3 || seen.has(key)) return;
+      if (isPublisherSelfReference(key, a.source)) return;
+      seen.add(key);
+      if (!map.has(key)) map.set(key, { sources: new Set(), forms: new Map() });
+      const e = map.get(key);
+      e.sources.add(a.index);
+      // Keep the most frequent surface form for display.
+      e.forms.set(raw, (e.forms.get(raw) || 0) + 1);
+    });
+  });
+  return [...map.entries()]
+    .map(([key, e]) => ({
+      key,
+      label: [...e.forms.entries()].sort((x, y) => y[1] - x[1])[0][0],
+      sources: [...e.sources].sort((x, y) => x - y)
+    }))
+    // Corroborated actors first, then by name — the ranking IS the finding.
+    .sort((a, b) => b.sources.length - a.sources.length || a.label.localeCompare(b.label));
+}
+
+function renderEvidence(articles){
+  const box = $("evidence");
+  const good = (articles || []).filter(a => !a.error);
+  const rows = buildEvidence(articles);
+  // Needs at least two sources to say anything about corroboration at all.
+  if (good.length < 2 || !rows.length){ box.innerHTML = ""; return; }
+
+  const shown = rows.slice(0, 12);
+  const corroborated = rows.filter(r => r.sources.length >= 2).length;
+
+  const head = good.map(a =>
+    '<span class="ev-col" title="' + esc(a.source) + '">S' + a.index
+    + (a.visual ? '<i class="ev-eye" title="this source also carried image evidence">◉</i>' : "")
+    + "</span>").join("");
+
+  const body = shown.map((r, i) => {
+    const cells = good.map(a => {
+      const hit = r.sources.includes(a.index);
+      return '<span class="ev-cell' + (hit ? " on" : "") + '"'
+        + (hit ? ' role="button" tabindex="0" data-idx="' + a.index
+                 + '" title="Mentioned in source ' + a.index + ' — click to jump"' : "")
+        + "></span>";
+    }).join("");
+    return '<div class="ev-row' + (r.sources.length >= 2 ? " corr" : "")
+      + '" style="--i:' + Math.min(i, 10) + '">'
+      + '<span class="ev-name">' + esc(r.label) + "</span>"
+      + '<span class="ev-cells">' + cells + "</span>"
+      + '<span class="ev-n">' + r.sources.length + "</span></div>";
+  }).join("");
+
+  box.innerHTML =
+    '<div class="ev-head"><span class="ev-title">Evidence map</span>'
+    + '<span class="ev-tag">actors × sources · computed, not generated</span>'
+    + '<span class="ev-sum">' + rows.length + " actors · <b>" + corroborated
+    + "</b> corroborated across 2+ sources</span></div>"
+    + '<div class="ev-grid"><div class="ev-row ev-hrow"><span class="ev-name"></span>'
+    + '<span class="ev-cells">' + head + '</span><span class="ev-n">n</span></div>'
+    + body + "</div>"
+    + (rows.length > shown.length
+        ? '<div class="ev-more">+' + (rows.length - shown.length)
+          + " more single-source actors not shown</div>" : "");
+
+  // Every filled cell is a link back to the source it came from.
+  box.querySelectorAll(".ev-cell.on").forEach(c => {
+    const go = () => jumpToSource(c.dataset.idx);
+    c.addEventListener("click", go);
+    c.addEventListener("keydown", e => {
+      if (e.key === "Enter" || e.key === " "){ e.preventDefault(); go(); }
+    });
+  });
 }
 
 let timer = null;
@@ -403,9 +557,11 @@ function poll(runId){
         $("out").appendChild(card(run.articles[rendered++]));
       }
       renderTimeline(run.articles);        // refresh the timeline as sources land
+      renderEvidence(run.articles);        // and recompute who is corroborated
     }
 
     renderStatus(run);
+    setProgress(runProgress(run));
     if (run.status !== "running") stop();
   }, 1200);
 }
@@ -418,6 +574,7 @@ $("go").onclick = async () => {
   $("go").disabled = true;                  // stop double-clicks while a run is going
   $("out").innerHTML = "";                  // clear old result cards
   $("timeline").innerHTML = "";             // clear the old source timeline
+  $("evidence").innerHTML = "";             // clear the old evidence map
   $("screen").innerHTML = "";               // clear the old relevance-gate panel
   delete $("screen").dataset.filled;
   $("synthesis").innerHTML = "";            // clear the old consolidated brief
@@ -427,6 +584,7 @@ $("go").onclick = async () => {
   const st = $("status");
   st.className = "status show";
   st.innerHTML = '<span class="spin">◐</span>Dispatching directive…';
+  setProgress(0);                           // reset the header rail for this run
   try {
     // Send the question to OUR server (api.py). $("q").value is the text you
     // typed; $("n").value is how many sources to analyse. This is an HTTP POST
@@ -444,6 +602,7 @@ $("go").onclick = async () => {
   } catch (e) {
     st.className = "status show error";
     st.textContent = "⚠ " + e.message;
+    setProgress(1);                         // the run never started — restore the rail
     stop();
   }
 };

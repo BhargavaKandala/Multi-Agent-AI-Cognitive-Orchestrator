@@ -80,6 +80,18 @@ Also point at:
 - the **✓ self-checked** badge — a critic graded this brief against its source
   before you saw it, and would have sent it back to be rewritten
 
+While the run is going, the **header's left rail fills** as a determinate progress
+bar — useful if someone asks how long is left.
+
+### Beat 3b — Who is corroborated (the evidence map)
+Scroll to the **Evidence map**: a matrix of actors × sources. A filled cell means
+that source named that actor; rows with two or more are **corroborated**, and sort
+to the top. Click any filled cell to jump to the source that said it.
+
+Say plainly what it is: **computed, not generated.** Every mark is derived from
+entities already extracted from the articles — nothing is drawn by a model. If
+asked why the engine doesn't *generate* imagery, see §3.
+
 ### Beat 4 — It answers the question as a whole
 Scroll to the **Consolidated brief**. One answer across every source, with
 **Bottom line / Key findings / Tensions or gaps / Outlook**.
@@ -119,6 +131,15 @@ article body. It never errored; it just quietly reasoned over the wrong input.
 That is exactly the failure the grounded-vs-inferred split exists to expose, and
 it is now fixed in three layers (resolve the real link, reject non-prose, reject
 "enable JavaScript" walls).
+
+**"Can it generate diagrams or imagery of what it found?"**
+It generates *computed* visuals — the timeline and the evidence map are both
+derived from the run's own extracted data, so every mark traces to a source.
+It deliberately does **not** generate synthetic imagery. The vision model reads
+pictures; it cannot make them, and making them would need diffusion weights this
+machine cannot run. The deeper reason is that a generated image is fabricated
+content with no provenance — it would be the only thing on screen that could not
+be cited, inside a system whose entire claim is that every statement is traceable.
 
 **"Why not fine-tune it?"**
 Deferred deliberately. It cannot be done on CPU, the dataset is still

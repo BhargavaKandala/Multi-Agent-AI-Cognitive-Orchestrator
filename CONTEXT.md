@@ -68,6 +68,59 @@ Future work attaches at these three seams and nowhere else.
 ## 7. Change Log
 Every structural edit is recorded here. Newest first.
 
+### v1.0.1 — 2026-09-16 · Motion polish + evidence map
+The final look. Motion was specified against a written thesis and three live
+variants before any code was written; the chosen direction was "B + C's spine".
+- **Motion encodes rank and causality, not decoration.**
+  - *Gate cascade* — relevance rows arrive best-first on a 40 ms stagger, so the
+    cascade reads as the ranking being applied. Driven by an inline `--i` index
+    plus `animation-delay:calc(var(--i)*40ms)`: a CSS stagger over a list whose
+    length is only known at runtime, with **no JS timing loop and no dependency**
+    (the sub-skill's advice here is "use an animation library", which SAC rules out).
+  - *Score bars now actually animate.* The old `transition:width` **could never
+    fire** — the final width was written inline in the same `innerHTML` that
+    created the element, so there was no previous value to transition from. They
+    now rest at `--w` and scale up from zero on a composite-only transform.
+  - *Enter weights encode hierarchy* — a status panel arrives lightly (240 ms,
+    6 px), a finding with more weight (380 ms, 13 px + slight scale).
+  - *Citation flash* — clicking a `[Source N]` chip (or a timeline node) flashes
+    the destination card. Closes the one real usability gap: the jump used to move
+    the page and leave the reader to re-find their place.
+  - *Progress rail* — the header's existing brand spine doubles as determinate
+    progress (`--prog`), so "how much is left" is readable during a multi-minute
+    CPU run without adding new chrome. C's breathing pulse was deliberately
+    **dropped**: decoration costs credibility on a technical demo.
+  - Audited: every keyframe is `opacity`/`transform` only, all durations ≤ 500 ms,
+    no `transition:all`, no `scale(0)`, no ease-in on an entrance, focus-visible
+    preserved, and the existing global reduced-motion kill-switch covers it all.
+    The dead `in` keyframe was removed.
+- **Evidence map — a computed visual, not a generated one.** A new actors × sources
+  matrix showing who is corroborated across sources, derived entirely from entities
+  the extractor already produced. Every filled cell is clickable back to its source,
+  and sources carrying VLM image evidence are marked. A matrix rather than a network
+  diagram on purpose: at projector distance a filled cell is unambiguous, crossing
+  edges are not. Hidden below 2 sources — there is nothing to corroborate.
+  - **On generated imagery: rejected, deliberately.** A VLM reads images, it cannot
+    make them; generation would need diffusion weights (large compiled deps, which
+    SAC blocks and this project's dependency policy refuses) and minutes per image
+    on CPU. More to the point, a synthetic picture is fabricated content with no
+    provenance — the one element on screen that could not be cited, inside a system
+    whose entire claim is traceability. Computing visuals from the run's own data
+    gives the same communicative value with none of that liability.
+  - Two accuracy guards, both found by testing against real output: case/punctuation
+    variants are folded (`Indian Government` / `indian government,` are one actor),
+    and publisher self-references are dropped — the extractor routinely returns the
+    outlet itself (`ET CIO`, `YourStory.com`) as an "involved institution", and
+    printing that would assert the outlet is an actor in its own story.
+  - **A real bug caught here:** the first publisher check used bare substring
+    matching, so a source abbreviated `ET` silently swallowed *budget*, *fleet* and
+    *internet* — deleting genuine actors from the map, which is far worse than
+    leaving one publisher in. Matching is now word-boundary anchored with a
+    four-character minimum.
+- **Verified:** 23/23 evidence-map checks (folding, publisher rejection, degenerate
+  inputs, hostile-input escaping), 19/19 UI state checks, gate render checked
+  against a real 3-source run.
+
 ### v1.0 — 2026-09-15 · Hardening + demo dry-run (the plan is complete)
 The last plan item. Failure paths audited by deliberately breaking things, then
 fixed and re-probed. The headline fix came out of a probe, not a guess.
