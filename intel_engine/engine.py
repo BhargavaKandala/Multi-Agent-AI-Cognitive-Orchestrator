@@ -1,4 +1,5 @@
 import os
+import re
 
 from langgraph.graph import StateGraph, START, END
 from schema import EngineState, ResearchNotes, Critique
@@ -140,22 +141,58 @@ def get_llm(role: str = "reasoner"):
 # the same OpenAI-compatible wire format. This table is what /api/health publishes
 # and what the console renders, so the claim "mixed local model stack" is
 # verifiable at a glance rather than asserted in a slide.
+# Size threshold, in billions of parameters, below which a model is reported as a
+# SLM rather than a LLM.
+SLM_MAX_B = float(os.getenv("SLM_MAX_B", "5"))
+# Parameter count as models advertise it in their name: "llama3.2-3b-cpu" -> 3.
+# Requires the trailing "b", so "llama3-cpu" does NOT match its version number.
+_PARAM_RE = re.compile(r"(?:^|[-:._])(\d+(?:\.\d+)?)b(?:$|[-:._])", re.I)
+
+
+def model_class(model: str, role: str = "") -> tuple[str, str]:
+    """Classify a model as SLM / LLM / VLM. Returns (class, size label).
+
+    Derived from the configured model, never hardcoded per role — the roles are
+    re-pointed from .env, so a fixed label would start lying the moment someone
+    moved the extractor onto a bigger model. When the size cannot be read from the
+    name the honest answer is the conservative one: report it as a LLM with an
+    unknown size rather than asserting "small".
+    """
+    if role == "vision":
+        return "VLM", ""
+    found = _PARAM_RE.search(model or "")
+    if not found:
+        return "LLM", ""
+    billions = float(found.group(1))
+    label = f"{found.group(1)}B"
+    return ("SLM" if billions < SLM_MAX_B else "LLM"), label
+
+
+def _row(role: str, key: str, model_id: str, note: str) -> dict:
+    cls, size = model_class(model_id.split(":", 1)[-1], key)
+    return {"role": role, "key": key, "class": cls, "model": model_id,
+            "note": (f"{size} · {note}" if size else note)}
+
+
 def model_roster() -> list[dict]:
     """The full local model stack, one row per cognitive role."""
+    extractor_cls, _ = model_class(EXTRACTOR_MODEL, "extractor")
     return [
-        {"role": "Query planning + research notes", "key": "extractor",
-         "class": "SLM", "model": f"{EXTRACTOR_PROVIDER}:{EXTRACTOR_MODEL}",
-         "note": "high frequency — smallest model that holds the schema"},
-        {"role": "Fact-check / self-critique", "key": "critic",
-         "class": "LLM", "model": f"{CRITIC_PROVIDER}:{CRITIC_MODEL}",
-         "note": "judgement role — a 3B over-flags valid analysis"},
-        {"role": "Strategic brief + cross-source synthesis", "key": "reasoner",
-         "class": "LLM", "model": f"{REASONER_PROVIDER}:{REASONER_MODEL}",
-         "note": f"decode capped at {REASONER_MAX_TOKENS} tokens"},
-        {"role": "Lead-image evidence", "key": "vision",
-         "class": "VLM", "model": f"{vision.VISION_PROVIDER}:{vision.VISION_MODEL}",
-         "note": (f"up to {vision.VISION_MAX_IMAGES} image(s) per run"
-                  if vision.VISION_ENABLED else "disabled (VISION_ENABLED=0)")},
+        _row("Query planning + research notes", "extractor",
+             f"{EXTRACTOR_PROVIDER}:{EXTRACTOR_MODEL}",
+             "highest-frequency call — runs on every source"
+             if extractor_cls == "LLM" else
+             "high frequency — smallest model that holds the schema"),
+        _row("Fact-check / self-critique", "critic",
+             f"{CRITIC_PROVIDER}:{CRITIC_MODEL}",
+             "judgement role — a 3B over-flags valid analysis"),
+        _row("Strategic brief + cross-source synthesis", "reasoner",
+             f"{REASONER_PROVIDER}:{REASONER_MODEL}",
+             f"decode capped at {REASONER_MAX_TOKENS} tokens"),
+        _row("Lead-image evidence", "vision",
+             f"{vision.VISION_PROVIDER}:{vision.VISION_MODEL}",
+             f"up to {vision.VISION_MAX_IMAGES} image(s) per run"
+             if vision.VISION_ENABLED else "disabled (VISION_ENABLED=0)"),
     ]
 
 

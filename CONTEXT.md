@@ -68,6 +68,37 @@ Future work attaches at these three seams and nowhere else.
 ## 7. Change Log
 Every structural edit is recorded here. Newest first.
 
+### v1.0.2 — 2026-09-16 · Roster accuracy + the 8B-extractor experiment (measured, rejected)
+- **The roster no longer hardcodes a model's class.** `model_class()` derives
+  SLM / LLM / VLM from the configured model name (parameter count, requiring a
+  trailing "b" so `llama3-cpu` is not misread as "3B"), with size shown in the note.
+  The roles are re-pointed from `.env`, so a fixed label started lying the instant
+  the extractor moved — the console would have displayed "SLM" beside an 8B model.
+  Unknown sizes report as LLM: the conservative answer, never "small".
+- **Experiment: move the extractor from the 3B to the 8B.** The hypothesis was that
+  the 3B was the reason evidence-map density was low. **Measured, and it was wrong
+  on both counts** — reverted.
+
+  | | 3B (`llama3.2-3b-cpu`) | 8B (`llama3-cpu`) |
+  |---|---|---|
+  | Query planning, median | **3.0 s** | 5.8 s |
+  | Plan produced | `India semiconductor mission` · `India chip mission` · `India semiconductor initiative` | `India semiconductor` · `mission progress` · `semiconductor industry` |
+  | Research notes, median | **15.6 s** | 39.9 s |
+  | Institutions extracted (rich text, 3 trials) | **4, 4, 4** | **4, 4, 4** |
+
+  - The 8B is **worse at planning**, reproducibly across every trial: it fragments
+    the topic into generic pieces, so the gate's signal terms degrade to common
+    words that specificity-weighting correctly down-ranks. In a full run the
+    consequence was severe — all six candidates scored 0.19, nothing cleared the
+    bar, fallback kept **1 source instead of 3**, and both the cross-source
+    synthesis and the evidence map were starved out entirely.
+  - On note extraction the two are **identical** — the same four institutions,
+    every trial — for 2.6× the time.
+  - **The real cause of a thin evidence map is thin source text, not the extractor.**
+    Given a rich article body both models extract the same actors; real runs are
+    limited by paywalls, JS walls and headline-only snippets. The lever is
+    retrieval quality, not model size.
+
 ### v1.0.1 — 2026-09-16 · Motion polish + evidence map
 The final look. Motion was specified against a written thesis and three live
 variants before any code was written; the chosen direction was "B + C's spine".
