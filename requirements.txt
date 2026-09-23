@@ -18,3 +18,11 @@ langchain-google-genai==4.2.7
 # --- Service + presentation layer ---
 fastapi==0.139.2
 uvicorn[standard]==0.51.0
+
+# --- Persistence (v2 Sprint 1): PostgreSQL + PostGIS ---
+# psycopg 3 with the bundled libpq build. Verified to load under Windows Smart
+# App Control on the development machine (the pure-Python variant needs a
+# system libpq, which a container-hosted database does not provide).
+SQLAlchemy==2.0.54
+alembic==1.20.0
+psycopg[binary]==3.3.6

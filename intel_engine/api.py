@@ -30,7 +30,11 @@ from query_planner import plan_search
 from schema import ProcessedArticle
 import relevance
 import vision
-import store
+# Sprint 1 (v2): persistence moved from the SQLite `store` module to the
+# PostgreSQL-backed `storage` package. The package re-exports the same five
+# functions with identical signatures, so this alias is the entire change
+# required above the storage layer — which is the point of the sprint.
+import storage as store
 
 # How many extra candidates to retrieve beyond `count` so the relevance gate has
 # room to drop off-topic sources and still deliver `count` on-topic ones.
@@ -411,7 +415,13 @@ def _warm_up_on_start():
 @app.get("/api/health", tags=["system"])
 def health():
     """Report the local models per task role and how big the dataset is."""
-    return {"status": "online", "models": active_models(), "dataset": store.stats()}
+    # `database` is additive — the console renders `models` and `dataset` only, so
+    # this changes nothing on screen. It exists because when the database is down,
+    # /api/health is the first thing anyone checks, and it should say so plainly.
+    db = store.healthcheck()
+    dataset = store.stats() if db.get("connected") else {"documents": 0, "findings": 0}
+    return {"status": "online", "models": active_models(),
+            "dataset": dataset, "database": db}
 
 
 @app.post("/api/run", tags=["engine"], status_code=202)

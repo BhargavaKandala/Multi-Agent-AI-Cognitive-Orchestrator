@@ -1,0 +1,43 @@
+# Local PostgreSQL + PostGIS for the research-intelligence platform (v2).
+#
+# Why a container rather than a system install:
+#   * PostGIS arrives preconfigured — no separate extension install step.
+#   * No admin installer and nothing added to PATH; the host stays clean.
+#   * `docker compose down -v` resets the database to empty, which makes the
+#     Alembic migrations genuinely testable from scratch rather than only
+#     testable once.
+#
+# Start:   docker compose up -d
+# Stop:    docker compose down          (data survives)
+# Reset:   docker compose down -v       (data destroyed — used by the migration tests)
+# Shell:   docker compose exec db psql -U research -d research_intel
+
+services:
+  db:
+    # Pinned deliberately: PostGIS releases change default extension versions,
+    # and a moving base image would make migrations non-reproducible.
+    image: postgis/postgis:16-3.4
+    container_name: research_intel_db
+    restart: unless-stopped
+    environment:
+      POSTGRES_DB: research_intel
+      POSTGRES_USER: research
+      # Dev-only default. Overridden by POSTGRES_PASSWORD in .env (gitignored),
+      # which is also what DATABASE_URL must match. Never used outside localhost.
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-research_dev_only}
+    ports:
+      # Bound to localhost explicitly — not 0.0.0.0. The database must not be
+      # reachable from the network.
+      - "127.0.0.1:5432:5432"
+    volumes:
+      - pgdata:/var/lib/postgresql/data
+    healthcheck:
+      # Lets `docker compose up --wait` block until the server actually accepts
+      # connections, instead of the app racing a half-started database.
+      test: ["CMD-SHELL", "pg_isready -U research -d research_intel"]
+      interval: 5s
+      timeout: 5s
+      retries: 12
+
+volumes:
+  pgdata:

@@ -68,6 +68,44 @@ Future work attaches at these three seams and nowhere else.
 ## 7. Change Log
 Every structural edit is recorded here. Newest first.
 
+### v2 Sprint 1 — 2026-09-16 · PostgreSQL + PostGIS persistence (branch `v2-platform`)
+First sprint of the platform evolution (see `docs/ARCHITECTURE_EVOLUTION.md`).
+Storage engine swapped underneath the application with **no behaviour change above it**.
+- **Day-1 dependency gate cleared.** `psycopg[binary]` 3.3.6 loads under Smart App
+  Control with bundled libpq 18.0.4 — the single biggest risk in this sprint, and
+  it was checked before a line of code was written. Pure `psycopg` was tested first
+  and rejected: it needs a system libpq, which a container-hosted database does not
+  provide. SQLAlchemy 2.0.54 and Alembic 1.20.0 are pure-Python and clean.
+- **`store.py` → `storage/` package**: `db.py` (engine, pooling, actionable errors,
+  healthcheck), `models.py` (Core schema), `repositories.py` (the only module that
+  writes SQL), `migrate_sqlite.py` (one-time v1 import).
+- **The whole sprint cost `api.py` one line** — `import store` → `import storage as
+  store`. The five v1 functions keep identical signatures and return shapes; that
+  equivalence *is* the Definition of Done, and it is tested against the real v1
+  module rather than against a hard-coded digest.
+- **Six tables**: `sources`, `documents`, `chunks`, `runs`, `findings`, `briefs`.
+  `chunks`/`briefs` are provisioned but unpopulated until Sprints 4/5 — their keys
+  are what the vector store and citations join against, and settling those once is
+  cheaper than migrating foreign keys later.
+- **Two real gains, not just a port.** `notes` moved from TEXT-encoded JSON to
+  **JSONB**, so accumulated research is queryable in SQL. And `runs` became a real
+  table — v1's `findings.run_id` pointed at nothing, so run history died with the
+  process. That table is the prerequisite for quality-over-time in Sprint 7.
+- **PostGIS enabled in migration 0001**, three sprints before it is used, so a
+  missing extension fails loudly now rather than mid-Sprint-3.
+- **Trap found and fixed:** the `postgis/postgis` image auto-installs the tiger
+  geocoder (~35 US-centric tables). Alembic autogenerate saw tables absent from
+  `metadata` and would have proposed **dropping PostGIS**. `env.py` now filters
+  reflected objects to the application's own tables; verified by asserting
+  autogenerate reports zero differences and zero drop proposals.
+- **Verified:** 31/31 storage checks · `downgrade base` → `upgrade head` rebuilds
+  from empty · migration idempotent (second import wrote 0 findings, skipped 43) ·
+  26 documents / 43 findings imported from v1 with byte-identical content ·
+  full engine run completed against Postgres and the dashboard was unchanged.
+- **Known gaps, deliberate:** `api.py` does not yet call `finish_run()`, so runs
+  stay `status='running'` (Sprint 6 owns the run lifecycle). Imported v1 runs are
+  labelled `status='imported'` — reconstructed from finding timestamps, not recovered.
+
 ### v1.0.2 — 2026-09-16 · Roster accuracy + the 8B-extractor experiment (measured, rejected)
 - **The roster no longer hardcodes a model's class.** `model_class()` derives
   SLM / LLM / VLM from the configured model name (parameter count, requiring a
