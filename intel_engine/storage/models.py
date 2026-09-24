@@ -17,9 +17,11 @@ will join against, and settling those keys once is cheaper than migrating the
 foreign keys later.
 """
 
+from geoalchemy2 import Geography
 from sqlalchemy import (
-    BigInteger, Column, Date, DateTime, ForeignKey, Index, Integer, MetaData,
-    Numeric, String, Table, Text, UniqueConstraint, func,
+    BigInteger, Boolean, Column, Date, DateTime, ForeignKey, Index, Integer,
+    MetaData, Numeric, PrimaryKeyConstraint, String, Table, Text,
+    UniqueConstraint, func,
 )
 from sqlalchemy.dialects.postgresql import JSONB
 
@@ -136,14 +138,16 @@ runs = Table(
 )
 
 
-# --- findings --------------------------------------------------------------
-# One row per (run, document): the structured notes plus the per-source brief.
-# `notes` becomes JSONB rather than v1's TEXT-encoded JSON, so the accumulated
-# research is queryable — "every finding mentioning this institution" is now a
-# database question instead of a full scan and parse in Python.
-findings = Table(
-    "findings", metadata,
-    Column("finding_id", BigInteger, primary_key=True),
+# --- source_analyses -------------------------------------------------------
+# One row per (run, document): the per-source research notes and brief.
+#
+# RENAMED IN SPRINT 3, from `findings`. The old name was wrong: this table holds
+# the ANALYSIS OF A SOURCE, not a claim. Sprint 3 introduces findings proper —
+# individual structured claims extracted from evidence — and they need the name.
+# Keeping both under one word would have made every later query ambiguous.
+source_analyses = Table(
+    "source_analyses", metadata,
+    Column("analysis_id", BigInteger, primary_key=True),
     Column("run_id", String(32), ForeignKey("runs.run_id", ondelete="CASCADE"),
            nullable=False),
     Column("document_id", BigInteger,
@@ -153,8 +157,8 @@ findings = Table(
     Column("model", Text),
     Column("created_at", DateTime(timezone=True), nullable=False,
            server_default=func.now()),
-    Index("ix_findings_run_id", "run_id"),
-    Index("ix_findings_document_id", "document_id"),
+    Index("ix_source_analyses_run_id", "run_id"),
+    Index("ix_source_analyses_document_id", "document_id"),
 )
 
 
@@ -172,4 +176,221 @@ briefs = Table(
     Column("created_at", DateTime(timezone=True), nullable=False,
            server_default=func.now()),
     Index("ix_briefs_run_id", "run_id"),
+)
+
+
+# ===========================================================================
+# SPRINT 3 — the persistent intelligence layer
+#
+# Four conceptual layers, in dependency order:
+#
+#   Evidence      documents (above) — what we retrieved
+#   Findings      structured claims extracted FROM evidence
+#   Entities      canonical actors, with aliases collapsed
+#   Relationships typed edges between entities, each backed by evidence
+#
+# The rule running through all of it: NOTHING EXISTS WITHOUT PROVENANCE. Every
+# finding points at the document it came from. Every relationship points at the
+# findings that support it. There is deliberately no way to record a claim, or
+# a connection between two entities, without saying which source produced it —
+# because a knowledge base that cannot answer "why do you believe this?" is not
+# intelligence, it is a pile of assertions.
+# ===========================================================================
+
+# --- findings: structured claims -------------------------------------------
+findings = Table(
+    "findings", metadata,
+    Column("finding_id", BigInteger, primary_key=True),
+    # Provenance, mandatory. A finding with no document is not storable.
+    Column("document_id", BigInteger,
+           ForeignKey("documents.document_id", ondelete="CASCADE"),
+           nullable=False),
+    # The run that produced it. Nullable: a finding outlives its run, because
+    # the evidence is the document, not the run.
+    Column("run_id", String(32),
+           ForeignKey("runs.run_id", ondelete="SET NULL"), nullable=True),
+    Column("finding_type", Text, nullable=False),
+    Column("statement", Text, nullable=False),
+    # Normalised form, used ONLY to group candidate duplicates for
+    # corroboration. Never displayed: it is lossy on purpose.
+    Column("statement_key", String(64), nullable=False),
+    Column("event_date", Date),
+    Column("confidence", Numeric(4, 3)),
+    # How this finding came to exist. An extraction is a measurement, and
+    # measurements record their instrument.
+    Column("extraction_method", Text, nullable=False),
+    Column("extraction_model", Text),
+    Column("created_at", DateTime(timezone=True), nullable=False,
+           server_default=func.now()),
+    Index("ix_findings_document_id", "document_id"),
+    Index("ix_findings_statement_key", "statement_key"),
+    Index("ix_findings_type", "finding_type"),
+    Index("ix_findings_event_date", "event_date"),
+)
+
+
+# --- entities: canonical actors --------------------------------------------
+# "Ministry of Education", "Ministry of Education, Government of India" and
+# "MoE" are one actor. Sprint 2's evidence map proved the need the hard way: a
+# real run split "Government of India" across three spellings.
+entities = Table(
+    "entities", metadata,
+    Column("entity_id", BigInteger, primary_key=True),
+    Column("entity_type", Text, nullable=False),
+    Column("canonical_name", Text, nullable=False),
+    # Case- and punctuation-folded key, unique WITH the type: a programme and
+    # an institution may legitimately share a name without colliding.
+    Column("name_key", String(160), nullable=False),
+    Column("first_seen", DateTime(timezone=True), nullable=False,
+           server_default=func.now()),
+    UniqueConstraint("entity_type", "name_key", name="uq_entities_type_namekey"),
+    Index("ix_entities_type", "entity_type"),
+)
+
+entity_aliases = Table(
+    "entity_aliases", metadata,
+    Column("alias_id", BigInteger, primary_key=True),
+    Column("entity_id", BigInteger,
+           ForeignKey("entities.entity_id", ondelete="CASCADE"), nullable=False),
+    Column("alias_key", String(160), nullable=False),
+    # The surface form as it actually appeared, so the UI can show what the
+    # source said rather than only what we resolved it to.
+    Column("surface_form", Text, nullable=False),
+    Column("created_at", DateTime(timezone=True), nullable=False,
+           server_default=func.now()),
+    UniqueConstraint("alias_key", name="uq_entity_aliases_alias_key"),
+    Index("ix_entity_aliases_entity_id", "entity_id"),
+)
+
+finding_entities = Table(
+    "finding_entities", metadata,
+    Column("finding_id", BigInteger,
+           ForeignKey("findings.finding_id", ondelete="CASCADE"), nullable=False),
+    Column("entity_id", BigInteger,
+           ForeignKey("entities.entity_id", ondelete="CASCADE"), nullable=False),
+    Column("role", Text),            # actor | target | mentioned
+    PrimaryKeyConstraint("finding_id", "entity_id", name="pk_finding_entities"),
+    Index("ix_finding_entities_entity_id", "entity_id"),
+)
+
+
+# --- relationships: typed edges, evidence-backed ---------------------------
+relationships = Table(
+    "relationships", metadata,
+    Column("relationship_id", BigInteger, primary_key=True),
+    Column("subject_entity_id", BigInteger,
+           ForeignKey("entities.entity_id", ondelete="CASCADE"), nullable=False),
+    Column("predicate", Text, nullable=False),
+    Column("object_entity_id", BigInteger,
+           ForeignKey("entities.entity_id", ondelete="CASCADE"), nullable=False),
+    Column("confidence", Numeric(4, 3)),
+    Column("extraction_method", Text, nullable=False),
+    Column("extraction_model", Text),
+    Column("created_at", DateTime(timezone=True), nullable=False,
+           server_default=func.now()),
+    # One edge per (subject, predicate, object). A repeated observation adds
+    # EVIDENCE to the existing edge rather than duplicating it, which is what
+    # makes corroboration countable.
+    UniqueConstraint("subject_entity_id", "predicate", "object_entity_id",
+                     name="uq_relationships_spo"),
+    Index("ix_relationships_subject", "subject_entity_id"),
+    Index("ix_relationships_object", "object_entity_id"),
+    Index("ix_relationships_predicate", "predicate"),
+)
+
+# The provenance join. A relationship row on its own asserts nothing; it is
+# believable only through the findings and documents listed here.
+relationship_evidence = Table(
+    "relationship_evidence", metadata,
+    Column("relationship_id", BigInteger,
+           ForeignKey("relationships.relationship_id", ondelete="CASCADE"),
+           nullable=False),
+    Column("finding_id", BigInteger,
+           ForeignKey("findings.finding_id", ondelete="CASCADE"), nullable=False),
+    Column("document_id", BigInteger,
+           ForeignKey("documents.document_id", ondelete="CASCADE"), nullable=False),
+    PrimaryKeyConstraint("relationship_id", "finding_id",
+                         name="pk_relationship_evidence"),
+    Index("ix_relationship_evidence_document", "document_id"),
+)
+
+
+# --- locations: geography as a property, not a GIS project -----------------
+# Administrative names are what make this useful; coordinates are optional and
+# usually absent. The column is a real PostGIS geography so spatial work in a
+# later sprint needs no migration of what is stored now, but nothing in
+# Sprint 3 requires it to be populated.
+finding_locations = Table(
+    "finding_locations", metadata,
+    Column("location_id", BigInteger, primary_key=True),
+    Column("finding_id", BigInteger,
+           ForeignKey("findings.finding_id", ondelete="CASCADE"), nullable=False),
+    Column("country", Text),
+    Column("state", Text),
+    Column("district", Text),
+    Column("city", Text),
+    Column("name_key", String(160), nullable=False),
+    Column("point", Geography(geometry_type="POINT", srid=4326), nullable=True),
+    Column("confidence", Numeric(4, 3)),
+    # gazetteer | model | metadata — lets a statistic exclude model-inferred
+    # geography when rigour matters.
+    Column("extraction_method", Text, nullable=False),
+    Index("ix_finding_locations_finding", "finding_id"),
+    Index("ix_finding_locations_name_key", "name_key"),
+    Index("ix_finding_locations_state", "state"),
+)
+
+
+# --- decisions: the audit trail of the routing layer -----------------------
+# Every classification is recorded, INCLUDING the ones that caused a document
+# not to be analysed. This is what makes "why was this source skipped?" an
+# answerable question rather than a shrug.
+decisions = Table(
+    "decisions", metadata,
+    Column("decision_id", BigInteger, primary_key=True),
+    Column("run_id", String(32),
+           ForeignKey("runs.run_id", ondelete="CASCADE"), nullable=True),
+    Column("document_id", BigInteger,
+           ForeignKey("documents.document_id", ondelete="CASCADE"), nullable=True),
+    Column("decision_type", Text, nullable=False),
+    Column("label", Text, nullable=False),
+    Column("confidence", Numeric(5, 4)),
+    Column("margin", Numeric(5, 4)),
+    Column("probabilities", JSONB),
+    Column("provider", Text, nullable=False),
+    Column("model", Text),
+    Column("latency_ms", Integer),
+    Column("route", Text),
+    Column("route_reason", Text),
+    Column("degraded", Boolean, nullable=False, server_default="false"),
+    Column("created_at", DateTime(timezone=True), nullable=False,
+           server_default=func.now()),
+    Index("ix_decisions_run_id", "run_id"),
+    Index("ix_decisions_document_id", "document_id"),
+    Index("ix_decisions_type", "decision_type"),
+)
+
+
+# --- contradictions --------------------------------------------------------
+# Two findings that cannot both be true. Recorded as a RELATION between them and
+# never resolved by picking a winner: the honest output is "sources disagree",
+# with both sources still visible.
+contradictions = Table(
+    "contradictions", metadata,
+    Column("contradiction_id", BigInteger, primary_key=True),
+    Column("finding_a_id", BigInteger,
+           ForeignKey("findings.finding_id", ondelete="CASCADE"), nullable=False),
+    Column("finding_b_id", BigInteger,
+           ForeignKey("findings.finding_id", ondelete="CASCADE"), nullable=False),
+    # numeric_mismatch | date_mismatch | negation — so the UI can say *how*
+    # two sources conflict, not merely that they do.
+    Column("kind", Text, nullable=False),
+    Column("detail", Text),
+    Column("detection_method", Text, nullable=False),
+    Column("created_at", DateTime(timezone=True), nullable=False,
+           server_default=func.now()),
+    UniqueConstraint("finding_a_id", "finding_b_id", "kind",
+                     name="uq_contradictions_pair_kind"),
+    Index("ix_contradictions_a", "finding_a_id"),
+    Index("ix_contradictions_b", "finding_b_id"),
 )

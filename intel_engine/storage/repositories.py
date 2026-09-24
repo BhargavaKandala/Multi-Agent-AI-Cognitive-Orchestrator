@@ -24,7 +24,8 @@ from sqlalchemy import func, insert, select, update
 from sqlalchemy.dialects.postgresql import insert as pg_insert
 
 from .db import engine
-from .models import briefs, chunks, documents, findings, runs, sources
+from .models import (briefs, chunks, documents, findings, runs,
+                     source_analyses, sources)
 
 # Columns `recent_documents` returns, in v1's order. The offline-fallback path in
 # api.py builds a ProcessedArticle from exactly these keys.
@@ -114,7 +115,7 @@ def save_finding(run_id, doc_id, notes, brief, model) -> None:
         # `notes` arrives as a dict (or None) and lands in JSONB. v1 json.dumps'd
         # it into TEXT; accept a pre-serialised string too so either caller works.
         payload = json.loads(notes) if isinstance(notes, str) else notes
-        conn.execute(insert(findings).values(
+        conn.execute(insert(source_analyses).values(
             run_id=run_id, document_id=document_id, notes=payload,
             brief=brief, model=model, created_at=_now(),
         ))
@@ -143,7 +144,11 @@ def stats() -> dict:
         return {
             "documents": conn.execute(
                 select(func.count()).select_from(documents)).scalar_one(),
+            # v1 key, unchanged meaning: per-source analyses.
             "findings": conn.execute(
+                select(func.count()).select_from(source_analyses)).scalar_one(),
+            # Sprint 3: structured claims.
+            "claims": conn.execute(
                 select(func.count()).select_from(findings)).scalar_one(),
             "runs": conn.execute(
                 select(func.count()).select_from(runs)).scalar_one(),
@@ -314,13 +319,13 @@ def list_sources() -> list[dict]:
 def recent_findings(limit: int = 12) -> list[dict]:
     """Latest analysed findings, joined to the document they came from."""
     stmt = (
-        select(findings.c.finding_id, findings.c.run_id, findings.c.brief,
-               findings.c.notes, findings.c.model, findings.c.created_at,
+        select(source_analyses.c.analysis_id, source_analyses.c.run_id, source_analyses.c.brief,
+               source_analyses.c.notes, source_analyses.c.model, source_analyses.c.created_at,
                documents.c.title, documents.c.url, documents.c.doc_type,
                documents.c.doc_uid)
-        .select_from(findings.join(
-            documents, findings.c.document_id == documents.c.document_id))
-        .order_by(findings.c.created_at.desc()).limit(limit)
+        .select_from(source_analyses.join(
+            documents, source_analyses.c.document_id == documents.c.document_id))
+        .order_by(source_analyses.c.created_at.desc()).limit(limit)
     )
     with engine().connect() as conn:
         return [

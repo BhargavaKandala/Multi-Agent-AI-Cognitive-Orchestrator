@@ -26,6 +26,8 @@ uvicorn[standard]==0.51.0
 SQLAlchemy==2.0.54
 alembic==1.20.0
 psycopg[binary]==3.3.6
+# PostGIS column types for SQLAlchemy (pure-Python).
+GeoAlchemy2==0.20.0
 
 # --- Multi-source ingestion (v2 Sprint 2) ---
 # All pure-Python. Verified importable under Windows Smart App Control.
