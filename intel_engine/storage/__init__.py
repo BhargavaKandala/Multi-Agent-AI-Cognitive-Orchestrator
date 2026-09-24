@@ -14,16 +14,23 @@ Nothing outside this package should import `models` or build its own SQL.
 
 from .db import DATABASE_URL, dispose, engine, explain_db_error, healthcheck
 from .repositories import (
+    all_finding_rows,
     content_hash_exists,
     corpus_stats,
     doc_id_for,
     finish_run,
     ingest_document,
+    finding_provenance,
     ingestion_activity,
+    intelligence_stats,
     list_documents,
+    list_entities,
+    list_findings,
+    list_relationships,
     list_sources,
     recent_documents,
     recent_findings,
+    run_finding_rows,
     save_brief,
     save_finding,
     source_ids,
@@ -42,6 +49,9 @@ __all__ = [
     "corpus_stats",
     # read models for the dashboard
     "list_documents", "list_sources", "recent_findings", "ingestion_activity",
+    # Sprint 3 — the intelligence layer
+    "list_findings", "finding_provenance", "list_entities", "list_relationships",
+    "run_finding_rows", "all_finding_rows", "intelligence_stats",
     # infrastructure
     "engine", "dispose", "healthcheck", "explain_db_error", "DATABASE_URL",
 ]

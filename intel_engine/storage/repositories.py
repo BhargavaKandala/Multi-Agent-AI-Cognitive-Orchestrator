@@ -24,8 +24,10 @@ from sqlalchemy import func, insert, select, update
 from sqlalchemy.dialects.postgresql import insert as pg_insert
 
 from .db import engine
-from .models import (briefs, chunks, documents, findings, runs,
-                     source_analyses, sources)
+from .models import (briefs, chunks, contradictions, decisions, documents,
+                     entities, entity_aliases, finding_entities,
+                     finding_locations, findings, relationship_evidence,
+                     relationships, runs, source_analyses, sources)
 
 # Columns `recent_documents` returns, in v1's order. The offline-fallback path in
 # api.py builds a ProcessedArticle from exactly these keys.
@@ -407,3 +409,338 @@ def save_brief(run_id: str, text: str, *, revisions: int = 0,
             run_id=run_id, text=text, revisions=revisions, model=model,
             created_at=_now(),
         ))
+
+
+# --- Sprint 3: intelligence read/write models -------------------------------
+#
+# Every query here carries provenance outward. A finding is never returned
+# without its document and source, because the API's job is to make
+# "why does the system believe this?" answerable in one call.
+
+def run_finding_rows(run_id: str) -> list[dict]:
+    """Findings from one run, with the provenance corroboration needs.
+
+    Shaped for `intelligence.corroborate`: it needs source identity and content
+    hash to tell independent confirmation from syndication.
+    """
+    stmt = (
+        select(findings.c.finding_id, findings.c.statement,
+               findings.c.statement_key, findings.c.finding_type,
+               findings.c.event_date, findings.c.confidence,
+               findings.c.document_id, documents.c.source_id,
+               documents.c.published_date, documents.c.content_hash,
+               documents.c.title, documents.c.url,
+               sources.c.name.label("source_name"))
+        .select_from(findings
+                     .join(documents,
+                           findings.c.document_id == documents.c.document_id)
+                     .outerjoin(sources,
+                                documents.c.source_id == sources.c.source_id))
+        .where(findings.c.run_id == run_id)
+    )
+    with engine().connect() as conn:
+        return [dict(r) for r in conn.execute(stmt).mappings().all()]
+
+
+def list_findings(*, finding_type: str | None = None,
+                  entity_id: int | None = None, query: str | None = None,
+                  limit: int = 50, offset: int = 0) -> dict:
+    """Findings with their evidence, filterable. Paginated with a real total."""
+    joined = (findings
+              .join(documents, findings.c.document_id == documents.c.document_id)
+              .outerjoin(sources, documents.c.source_id == sources.c.source_id))
+    filters = []
+    if finding_type:
+        filters.append(findings.c.finding_type == finding_type)
+    if query:
+        filters.append(findings.c.statement.ilike(f"%{query.strip()}%"))
+    if entity_id:
+        filters.append(findings.c.finding_id.in_(
+            select(finding_entities.c.finding_id)
+            .where(finding_entities.c.entity_id == entity_id)))
+
+    base = select(
+        findings.c.finding_id, findings.c.finding_type, findings.c.statement,
+        findings.c.statement_key, findings.c.event_date, findings.c.confidence,
+        findings.c.extraction_method, findings.c.extraction_model,
+        findings.c.created_at, findings.c.run_id,
+        documents.c.document_id, documents.c.title.label("document_title"),
+        documents.c.url, documents.c.doc_type, documents.c.published_date,
+        documents.c.licence, sources.c.name.label("source_name"),
+        sources.c.authority_tier,
+    ).select_from(joined)
+    count_stmt = select(func.count()).select_from(joined)
+    if filters:
+        base = base.where(*filters)
+        count_stmt = count_stmt.where(*filters)
+
+    stmt = base.order_by(findings.c.created_at.desc()).limit(limit).offset(offset)
+    with engine().connect() as conn:
+        rows = [dict(r) for r in conn.execute(stmt).mappings().all()]
+        total = conn.execute(count_stmt).scalar_one()
+        ids = [r["finding_id"] for r in rows]
+        # Entities attached in one query rather than per row.
+        ents: dict[int, list[dict]] = {}
+        if ids:
+            for r in conn.execute(
+                select(finding_entities.c.finding_id, finding_entities.c.role,
+                       entities.c.entity_id, entities.c.canonical_name,
+                       entities.c.entity_type)
+                .select_from(finding_entities.join(
+                    entities, finding_entities.c.entity_id == entities.c.entity_id))
+                .where(finding_entities.c.finding_id.in_(ids))
+            ).mappings().all():
+                ents.setdefault(r["finding_id"], []).append(
+                    {"entity_id": r["entity_id"], "name": r["canonical_name"],
+                     "entity_type": r["entity_type"], "role": r["role"]})
+
+    for r in rows:
+        r["entities"] = ents.get(r["finding_id"], [])
+        r["created_at"] = r["created_at"].isoformat() if r["created_at"] else None
+        r["event_date"] = str(r["event_date"]) if r["event_date"] else None
+        r["published_date"] = (str(r["published_date"])
+                               if r["published_date"] else None)
+        r["confidence"] = float(r["confidence"]) if r["confidence"] is not None else None
+    return {"total": total, "limit": limit, "offset": offset, "items": rows}
+
+
+def finding_provenance(finding_id: int) -> dict | None:
+    """Everything behind one finding — the "why do you believe this?" endpoint.
+
+    Returns the claim, its document, its source, its entities, the corroborating
+    findings that share its statement key, and any contradictions. One call,
+    because a provenance trail assembled from four round-trips is a trail the UI
+    will skip.
+    """
+    with engine().connect() as conn:
+        row = conn.execute(
+            select(findings.c.finding_id, findings.c.finding_type,
+                   findings.c.statement, findings.c.statement_key,
+                   findings.c.event_date, findings.c.confidence,
+                   findings.c.extraction_method, findings.c.extraction_model,
+                   findings.c.created_at, findings.c.run_id,
+                   documents.c.document_id, documents.c.title, documents.c.url,
+                   documents.c.doc_type, documents.c.publisher,
+                   documents.c.published_date, documents.c.licence,
+                   documents.c.retrieved_at, documents.c.content_hash,
+                   sources.c.name.label("source_name"),
+                   sources.c.authority_tier, sources.c.base_url)
+            .select_from(findings
+                         .join(documents,
+                               findings.c.document_id == documents.c.document_id)
+                         .outerjoin(sources,
+                                    documents.c.source_id == sources.c.source_id))
+            .where(findings.c.finding_id == finding_id)
+        ).mappings().first()
+        if row is None:
+            return None
+        f = dict(row)
+
+        f["entities"] = [dict(r) for r in conn.execute(
+            select(entities.c.entity_id, entities.c.canonical_name,
+                   entities.c.entity_type, finding_entities.c.role)
+            .select_from(finding_entities.join(
+                entities, finding_entities.c.entity_id == entities.c.entity_id))
+            .where(finding_entities.c.finding_id == finding_id)).mappings().all()]
+
+        f["locations"] = [dict(r) for r in conn.execute(
+            select(finding_locations.c.country, finding_locations.c.state,
+                   finding_locations.c.district, finding_locations.c.city,
+                   finding_locations.c.extraction_method)
+            .where(finding_locations.c.finding_id == finding_id)).mappings().all()]
+
+        # Other findings making the same claim — the corroboration trail.
+        f["corroborating"] = [dict(r) for r in conn.execute(
+            select(findings.c.finding_id, findings.c.statement,
+                   documents.c.document_id, documents.c.title, documents.c.url,
+                   documents.c.published_date, documents.c.content_hash,
+                   documents.c.source_id, sources.c.name.label("source_name"))
+            .select_from(findings
+                         .join(documents,
+                               findings.c.document_id == documents.c.document_id)
+                         .outerjoin(sources,
+                                    documents.c.source_id == sources.c.source_id))
+            .where(findings.c.statement_key == f["statement_key"],
+                   findings.c.finding_id != finding_id)).mappings().all()]
+
+        f["contradictions"] = [dict(r) for r in conn.execute(
+            select(contradictions.c.contradiction_id, contradictions.c.kind,
+                   contradictions.c.detail, contradictions.c.finding_a_id,
+                   contradictions.c.finding_b_id)
+            .where((contradictions.c.finding_a_id == finding_id)
+                   | (contradictions.c.finding_b_id == finding_id))).mappings().all()]
+
+        f["decisions"] = [dict(r) for r in conn.execute(
+            select(decisions.c.decision_type, decisions.c.label,
+                   decisions.c.confidence, decisions.c.route,
+                   decisions.c.route_reason, decisions.c.provider,
+                   decisions.c.model, decisions.c.latency_ms)
+            .where(decisions.c.document_id == f["document_id"])
+            .order_by(decisions.c.created_at.desc()).limit(8)).mappings().all()]
+
+    for key in ("created_at", "retrieved_at"):
+        if f.get(key):
+            f[key] = f[key].isoformat()
+    for key in ("event_date", "published_date"):
+        if f.get(key):
+            f[key] = str(f[key])
+    if f.get("confidence") is not None:
+        f["confidence"] = float(f["confidence"])
+    for c in f["corroborating"]:
+        if c.get("published_date"):
+            c["published_date"] = str(c["published_date"])
+    for d in f["decisions"]:
+        if d.get("confidence") is not None:
+            d["confidence"] = float(d["confidence"])
+    return f
+
+
+def list_entities(*, entity_type: str | None = None, query: str | None = None,
+                  limit: int = 60) -> list[dict]:
+    """Canonical entities with their alias and finding counts.
+
+    The alias count is the visible payoff of normalisation: an entity with five
+    aliases is five spellings that would otherwise have been five entities.
+    """
+    filters = []
+    if entity_type:
+        filters.append(entities.c.entity_type == entity_type)
+    if query:
+        filters.append(entities.c.canonical_name.ilike(f"%{query.strip()}%"))
+
+    stmt = (
+        select(entities.c.entity_id, entities.c.entity_type,
+               entities.c.canonical_name, entities.c.first_seen,
+               func.count(func.distinct(finding_entities.c.finding_id))
+                   .label("finding_count"),
+               func.count(func.distinct(entity_aliases.c.alias_id))
+                   .label("alias_count"))
+        .select_from(entities
+                     .outerjoin(finding_entities,
+                                finding_entities.c.entity_id == entities.c.entity_id)
+                     .outerjoin(entity_aliases,
+                                entity_aliases.c.entity_id == entities.c.entity_id))
+        .group_by(entities.c.entity_id, entities.c.entity_type,
+                  entities.c.canonical_name, entities.c.first_seen)
+        .order_by(func.count(func.distinct(finding_entities.c.finding_id)).desc())
+        .limit(limit)
+    )
+    if filters:
+        stmt = stmt.where(*filters)
+    with engine().connect() as conn:
+        rows = [dict(r) for r in conn.execute(stmt).mappings().all()]
+        ids = [r["entity_id"] for r in rows]
+        aliases: dict[int, list[str]] = {}
+        if ids:
+            for r in conn.execute(
+                select(entity_aliases.c.entity_id, entity_aliases.c.surface_form)
+                .where(entity_aliases.c.entity_id.in_(ids))).mappings().all():
+                aliases.setdefault(r["entity_id"], []).append(r["surface_form"])
+    for r in rows:
+        r["aliases"] = sorted(set(aliases.get(r["entity_id"], [])))
+        r["first_seen"] = r["first_seen"].isoformat() if r["first_seen"] else None
+    return rows
+
+
+def list_relationships(*, limit: int = 60) -> list[dict]:
+    """Typed edges with their evidence count. An edge with none is not returned."""
+    subj = entities.alias("subj")
+    obj = entities.alias("obj")
+    stmt = (
+        select(relationships.c.relationship_id, relationships.c.predicate,
+               relationships.c.extraction_method, relationships.c.extraction_model,
+               subj.c.entity_id.label("subject_id"),
+               subj.c.canonical_name.label("subject"),
+               subj.c.entity_type.label("subject_type"),
+               obj.c.entity_id.label("object_id"),
+               obj.c.canonical_name.label("object"),
+               obj.c.entity_type.label("object_type"),
+               func.count(func.distinct(relationship_evidence.c.document_id))
+                   .label("evidence_documents"),
+               func.count(func.distinct(relationship_evidence.c.finding_id))
+                   .label("evidence_findings"))
+        .select_from(relationships
+                     .join(subj, relationships.c.subject_entity_id == subj.c.entity_id)
+                     .join(obj, relationships.c.object_entity_id == obj.c.entity_id)
+                     .join(relationship_evidence,
+                           relationship_evidence.c.relationship_id
+                           == relationships.c.relationship_id))
+        .group_by(relationships.c.relationship_id, relationships.c.predicate,
+                  relationships.c.extraction_method,
+                  relationships.c.extraction_model,
+                  subj.c.entity_id, subj.c.canonical_name, subj.c.entity_type,
+                  obj.c.entity_id, obj.c.canonical_name, obj.c.entity_type)
+        .order_by(func.count(func.distinct(
+            relationship_evidence.c.document_id)).desc())
+        .limit(limit)
+    )
+    with engine().connect() as conn:
+        return [dict(r) for r in conn.execute(stmt).mappings().all()]
+
+
+def all_finding_rows(limit: int = 2000) -> list[dict]:
+    """Every finding, shaped for corpus-wide corroboration."""
+    stmt = (
+        select(findings.c.finding_id, findings.c.statement,
+               findings.c.statement_key, findings.c.event_date,
+               findings.c.document_id, documents.c.source_id,
+               documents.c.published_date, documents.c.content_hash,
+               sources.c.name.label("source_name"))
+        .select_from(findings
+                     .join(documents,
+                           findings.c.document_id == documents.c.document_id)
+                     .outerjoin(sources,
+                                documents.c.source_id == sources.c.source_id))
+        .order_by(findings.c.finding_id.desc()).limit(limit)
+    )
+    with engine().connect() as conn:
+        return [dict(r) for r in conn.execute(stmt).mappings().all()]
+
+
+def intelligence_stats() -> dict:
+    """Counts for the dashboard. Zero is reported as zero, never hidden."""
+    with engine().connect() as conn:
+        def count(table):
+            return conn.execute(select(func.count()).select_from(table)).scalar_one()
+        by_type = dict(conn.execute(
+            select(findings.c.finding_type, func.count())
+            .group_by(findings.c.finding_type)
+            .order_by(func.count().desc())).all())
+        by_entity_type = dict(conn.execute(
+            select(entities.c.entity_type, func.count())
+            .group_by(entities.c.entity_type)
+            .order_by(func.count().desc())).all())
+        by_predicate = dict(conn.execute(
+            select(relationships.c.predicate, func.count())
+            .group_by(relationships.c.predicate)
+            .order_by(func.count().desc())).all())
+        routes = dict(conn.execute(
+            select(decisions.c.route, func.count())
+            .where(decisions.c.route.isnot(None))
+            .group_by(decisions.c.route)).all())
+        latency = conn.execute(
+            select(func.avg(decisions.c.latency_ms))
+            .where(decisions.c.latency_ms.isnot(None))).scalar_one()
+        # An entity with more aliases than one is a merge that happened.
+        merged = conn.execute(
+            select(func.count()).select_from(
+                select(entity_aliases.c.entity_id)
+                .group_by(entity_aliases.c.entity_id)
+                .having(func.count() > 1).subquery())).scalar_one()
+        # Counted inside the connection block: `count` closes over `conn`, and
+        # calling it after the `with` exits raises ResourceClosedError.
+        totals = {name: count(table) for name, table in (
+            ("findings", findings), ("entities", entities),
+            ("aliases", entity_aliases), ("relationships", relationships),
+            ("relationship_evidence", relationship_evidence),
+            ("locations", finding_locations), ("decisions", decisions),
+            ("contradictions", contradictions))}
+    return {
+        **totals,
+        "entities_with_multiple_aliases": merged,
+        "findings_by_type": {k or "unknown": v for k, v in by_type.items()},
+        "entities_by_type": {k or "unknown": v for k, v in by_entity_type.items()},
+        "relationships_by_predicate": by_predicate,
+        "decision_routes": routes,
+        "avg_decision_latency_ms": round(float(latency), 1) if latency else None,
+    }

@@ -38,6 +38,8 @@ import storage as store
 import scheduler
 import domain
 import connectors
+import decision
+import intelligence
 
 # How many extra candidates to retrieve beyond `count` so the relevance gate has
 # room to drop off-topic sources and still deliver `count` on-topic ones.
@@ -202,6 +204,10 @@ def _workflow(run_id: str, query: str, count: int):
     # snippet, and only the on-topic survivors get their full body fetched. This
     # both fixes the "off-topic article reaches the engine" failure and avoids
     # paying the full-text cost for sources we are about to drop.
+    # Bound before the try: the offline-fallback path skips the gate entirely,
+    # and the screening precedence check below reads this unconditionally.
+    candidates = []
+    rel_report = None
     try:
         pipeline = DataPipeline()
         t0 = time.perf_counter()
@@ -248,17 +254,106 @@ def _workflow(run_id: str, query: str, count: int):
     _publish(run_id, total=len(articles), fetch_ms=round(fetch_ms, 1),
              stage=f"Retrieved {len(articles)} unique sources")
 
-    # Steps 3 & 4 — non-deterministic cognition, one article at a time.
+    # Sprint 3 metrics. The goal is not "faster" — it is FEWER EXPENSIVE
+    # REASONING CALLS WITHOUT LOSING IMPORTANT SOURCES, and that claim is only
+    # checkable if both halves are counted.
+    metrics = {
+        "retrieved": len(candidates) if candidates else 0,
+        "gate_kept": len(articles),
+        "screened": 0, "analysed": 0, "skipped": 0,
+        "classification_s": 0.0, "reasoning_s": 0.0, "extraction_s": 0.0,
+        "findings_extracted": 0, "entities_created": 0,
+        "relationships_written": 0,
+    }
+
+    # ---- Sprint 3: CLASSIFY, then choose what to analyse ---------------------
+    #
+    # Screening happens for EVERY document first, and only then is analysis
+    # allocated. The first version of this made routing a veto, and a real run
+    # screened three genuinely relevant education-funding articles into
+    # "validate" and analysed NOTHING — fewer reasoning calls, every source lost.
+    # That is precisely the failure this layer exists to avoid.
+    #
+    # So routing now sets PRIORITY, not permission. Only two outcomes actually
+    # block the reasoner: a confidently off-topic document, and one flagged as
+    # carrying instructions aimed at an AI. Everything else is analysed in
+    # priority order up to the requested count, and if screening would leave the
+    # run empty the best available document is analysed anyway — the same
+    # honest fallback the deterministic relevance gate already uses.
+    _publish(run_id, stage=f"Screening {len(articles)} sources")
+    screened: list[tuple[int, object, object]] = []
     for idx, article in enumerate(articles, 1):
+        t_screen = time.perf_counter()
+        routing = decision.screen_document(article.content or "", topic=query)
+        metrics["screened"] += 1
+        metrics["classification_s"] += time.perf_counter() - t_screen
+        metrics[f"route_{routing.route}"] = metrics.get(f"route_{routing.route}", 0) + 1
+        try:
+            intelligence.record_decisions(
+                routing, run_id=run_id,
+                document_id=_document_id_for(article.doc_id))
+        except Exception:
+            pass    # the audit row is valuable, not load-bearing
+        screened.append((idx, article, routing))
+
+    # PRECEDENCE: the deterministic gate outranks the classifier on relevance.
+    #
+    # Measured: the 3B labelled "TN firm on two-language policy, will defend
+    # stand on Navodaya Vidyalaya: Education minister" as OFFTOPIC at 0.988
+    # confidence. That is squarely on topic, and a confident false negative is
+    # the most dangerous kind because confidence is exactly what routing trusts.
+    #
+    # relevance.py already scored these documents against the search plan, with
+    # specificity weighting, deterministically, and kept them. Letting a small
+    # model overturn that verdict is strictly worse than not asking. So a
+    # document that CLEARED the gate cannot be skipped on the classifier's
+    # opinion of relevance — the classifier may only deprioritise it. The skip
+    # route still applies to documents the gate merely tolerated (its "near" and
+    # "fallback" states), where no confident deterministic judgement exists.
+    cleared_gate = set()
+    if rel_report:
+        for item in rel_report.get("items", []):
+            if item.get("status") == "analysed" and item.get("title"):
+                cleared_gate.add(item["title"])
+
+    for _idx, art, routed in screened:
+        if routed.route == decision.routing.SKIP and art.title in cleared_gate:
+            routed.route = decision.routing.VALIDATE
+            routed.reason = (
+                "classifier said off-topic, but the deterministic relevance gate "
+                "cleared this source — the gate outranks the classifier, so the "
+                "document is deprioritised rather than skipped")
+            metrics["gate_overrode_classifier"] = metrics.get(
+                "gate_overrode_classifier", 0) + 1
+
+    _PRIORITY = {decision.routing.DEEP: 0, decision.routing.VALIDATE: 1,
+                 decision.routing.REVIEW: 2, decision.routing.SKIP: 3}
+    BLOCKING = {decision.routing.SKIP}
+
+    eligible = [s for s in screened if s[2].route not in BLOCKING
+                and "injection" not in (s[2].reason or "")]
+    eligible.sort(key=lambda s: (_PRIORITY.get(s[2].route, 9), s[0]))
+
+    if not eligible and screened:
+        # Everything was screened out. Analysing nothing is never the right
+        # answer to "research this", so the best-ranked source is analysed and
+        # the override is recorded rather than hidden.
+        eligible = [screened[0]]
+        _publish(run_id, screening_override=(
+            "The decision layer rejected every source; the best-ranked one was "
+            "analysed anyway so the run is not empty."))
+
+    to_analyse = {s[0] for s in eligible[:count]}
+    _publish(run_id, stage=(f"Screened {len(screened)} · analysing "
+                            f"{len(to_analyse)}"))
+
+    # Steps 3 & 4 — non-deterministic cognition, one article at a time.
+    for idx, article, routing in screened:
         # Vision budget: reading an image is the most expensive single step on a
         # CPU-only box, so only the first VISION_MAX_IMAGES sources get one. This
         # bounds vision's cost to a constant per run instead of letting it scale
         # with source count — the difference between a demo and a coffee break.
         vision_ok = vision.VISION_ENABLED and idx <= vision.VISION_MAX_IMAGES
-        stage = f"Analysing source {idx} of {len(articles)}"
-        if vision_ok and article.image_url:
-            stage += " (reading its image)"
-        _publish(run_id, stage=stage)
 
         record = {
             "index": idx,
@@ -273,9 +368,29 @@ def _workflow(run_id: str, query: str, count: int):
             "analysis": None,
             "critique": None,                  # self-critic's verdict on the brief
             "revisions": 0,                    # how many times the critic sent it back
+            "routing": None,                   # Sprint 3: why this source was/wasn't analysed
+            "extraction": None,                # Sprint 3: findings drawn from it
             "seconds": None,
             "error": None,
         }
+
+        record["routing"] = routing.as_dict()
+        document_id = _document_id_for(article.doc_id)
+
+        if idx not in to_analyse:
+            # NOT discarded — stored, with the decision that explains it. The
+            # document stays in the corpus and the reason stays answerable.
+            metrics["skipped"] += 1
+            record["seconds"] = 0.0
+            with _LOCK:
+                RUNS[run_id]["articles"].append(record)
+            continue
+
+        metrics["analysed"] += 1
+        stage = f"Analysing source {idx} of {len(articles)}"
+        if vision_ok and article.image_url:
+            stage += " (reading its image)"
+        _publish(run_id, stage=stage)
 
         t1 = time.perf_counter()
         try:
@@ -309,6 +424,38 @@ def _workflow(run_id: str, query: str, count: int):
         except Exception as exc:
             record["error"] = _explain(exc)
         record["seconds"] = round(time.perf_counter() - t1, 1)
+        metrics["reasoning_s"] += time.perf_counter() - t1
+
+        # ---- Sprint 3: EXTRACT -> NORMALISE -> STORE -------------------------
+        # Structured claims, drawn from the document that was just analysed and
+        # written with every reference resolved. Best-effort: extraction failing
+        # must not lose the analysis the run already produced.
+        if not record["error"] and document_id is not None:
+            _publish(run_id, stage=f"Extracting knowledge from source {idx}")
+            t_ex = time.perf_counter()
+            try:
+                result, report, ex_model = intelligence.extract_from_document(
+                    title=article.title, source=article.source,
+                    text=article.content or "")
+                persisted = intelligence.persist_extraction(
+                    result, document_id=document_id, run_id=run_id,
+                    extraction_model=ex_model)
+                record["extraction"] = {
+                    "proposed": report.proposed_findings,
+                    "accepted": report.accepted_findings,
+                    "rejected": report.proposed_findings - report.accepted_findings,
+                    "relationships_proposed": report.proposed_relationships,
+                    "relationships_accepted": report.accepted_relationships,
+                    "persisted": persisted.as_dict(),
+                    "rejections": report.rejections[:5],
+                    "seconds": round(time.perf_counter() - t_ex, 1),
+                }
+                metrics["findings_extracted"] += persisted.findings_written
+                metrics["entities_created"] += persisted.entities_created
+                metrics["relationships_written"] += persisted.relationships_written
+            except Exception as exc:
+                record["extraction"] = {"error": _explain(exc)}
+            metrics["extraction_s"] += time.perf_counter() - t_ex
 
         with _LOCK:
             RUNS[run_id]["articles"].append(record)
@@ -322,13 +469,46 @@ def _workflow(run_id: str, query: str, count: int):
     good = [r for r in records if not r.get("error")]
     failed = [r for r in records if r.get("error")]
 
-    if len(good) >= 2:
+    # Only sources that were actually analysed have a brief to synthesise from.
+    analysed = [r for r in good if r.get("analysis")]
+    if len(analysed) >= 2:
         _publish(run_id, stage="Synthesising across sources")
-        synthesis = synthesize_across_sources(query, good)
+        synthesis = synthesize_across_sources(query, analysed)
         if synthesis:
             _publish(run_id, synthesis=synthesis)
 
+    # ---- Sprint 3: VERIFY ------------------------------------------------
+    # Deterministic corroboration and contradiction over this run's findings.
+    # No model involved: the support behind a claim is arithmetic over stored
+    # provenance, and it must not change between two readings of the same data.
+    _publish(run_id, stage="Corroborating findings")
+    try:
+        rows = store.run_finding_rows(run_id)
+        corroborations = intelligence.assess_all(rows)
+        conflicts = intelligence.detect(rows)
+        intelligence.record_contradictions(conflicts)
+        _publish(run_id, corroboration={
+            "groups": [c.as_dict() for c in corroborations[:25]],
+            "independently_corroborated": sum(
+                1 for c in corroborations if c.status == intelligence.INDEPENDENT),
+            "multi_source": sum(1 for c in corroborations
+                                if c.status == intelligence.MULTI),
+            "single_source": sum(1 for c in corroborations
+                                 if c.status == intelligence.SINGLE),
+            "contradictions": [c.as_dict() for c in conflicts[:25]],
+        })
+        metrics["findings_in_run"] = len(rows)
+        metrics["contradictions"] = len(conflicts)
+    except Exception as exc:
+        _publish(run_id, corroboration={"error": _explain(exc)})
+
     elapsed = round(time.perf_counter() - started, 1)
+    for key in ("classification_s", "reasoning_s", "extraction_s"):
+        metrics[key] = round(metrics[key], 1)
+    metrics["total_s"] = elapsed
+    # The headline claim of the sprint, computed rather than asserted.
+    metrics["reasoning_calls_avoided"] = metrics["skipped"]
+    _publish(run_id, metrics=metrics)
 
     # The run-level verdict has to be honest. A run where every source failed used
     # to finish as "done" — the console showed a green tick above nothing at all,
@@ -344,6 +524,27 @@ def _workflow(run_id: str, query: str, count: int):
     if failed:
         stage += f" · {len(failed)} of {len(records)} sources failed"
     _publish(run_id, status="done", stage=stage, elapsed=elapsed)
+
+
+def _document_id_for(doc_uid: str | None) -> int | None:
+    """Resolve v1's provenance key to the internal document id.
+
+    The engine path speaks in `doc_uid`; the intelligence tables join on
+    `document_id`. Returning None rather than raising keeps a storage hiccup
+    from aborting a run that has already done the expensive work.
+    """
+    if not doc_uid:
+        return None
+    try:
+        from sqlalchemy import select
+        from storage.db import engine as _engine
+        from storage.models import documents as _documents
+        with _engine().connect() as conn:
+            return conn.execute(
+                select(_documents.c.document_id)
+                .where(_documents.c.doc_uid == doc_uid)).scalar_one_or_none()
+    except Exception:
+        return None
 
 
 def _explain(exc: Exception) -> str:
@@ -554,6 +755,99 @@ def corpus_findings(limit: int = 12):
     """Most recent analysed findings, joined to their source document."""
     _require_db()
     return {"findings": store.recent_findings(limit=max(1, min(limit, 100)))}
+
+
+# ---------------------------------------------------------------------------
+# Intelligence layer (v2 Sprint 3)
+#
+# Every response carries provenance outward. `/api/intelligence/findings/{id}`
+# exists specifically so "why does the system believe this?" is one call, not a
+# trail the caller has to assemble from four.
+# ---------------------------------------------------------------------------
+
+@app.get("/api/intelligence/summary", tags=["intelligence"])
+def intelligence_summary():
+    """Counts, composition, and the decision layer's own status."""
+    _require_db()
+    return {"stats": store.intelligence_stats(),
+            "decision": decision.provider_status(),
+            "finding_types": intelligence.FINDING_TYPES,
+            "entity_types": intelligence.ENTITY_TYPES,
+            "predicates": intelligence.PREDICATES}
+
+
+@app.get("/api/intelligence/findings", tags=["intelligence"])
+def intelligence_findings(finding_type: str | None = None,
+                          entity_id: int | None = None,
+                          q: str | None = None,
+                          limit: int = 50, offset: int = 0):
+    """Structured claims, each with its document, source and entities."""
+    _require_db()
+    return store.list_findings(finding_type=finding_type, entity_id=entity_id,
+                               query=q, limit=max(1, min(limit, 200)),
+                               offset=max(0, offset))
+
+
+@app.get("/api/intelligence/findings/{finding_id}", tags=["intelligence"])
+def intelligence_finding(finding_id: int):
+    """The full provenance trail behind one claim.
+
+    Claim → document → source → URL, plus its entities, the other findings that
+    corroborate it, any contradictions, and the decisions taken about its
+    document. This endpoint IS the answer to "why do you believe this?".
+    """
+    _require_db()
+    found = store.finding_provenance(finding_id)
+    if found is None:
+        raise HTTPException(status_code=404, detail="Unknown finding id.")
+    return found
+
+
+@app.get("/api/intelligence/entities", tags=["intelligence"])
+def intelligence_entities(entity_type: str | None = None,
+                          q: str | None = None, limit: int = 60):
+    """Canonical entities with their aliases — the normalisation made visible."""
+    _require_db()
+    return {"entities": store.list_entities(entity_type=entity_type, query=q,
+                                            limit=max(1, min(limit, 200)))}
+
+
+@app.get("/api/intelligence/relationships", tags=["intelligence"])
+def intelligence_relationships(limit: int = 60):
+    """Typed edges. Every one carries the count of documents supporting it."""
+    _require_db()
+    return {"relationships": store.list_relationships(limit=max(1, min(limit, 200)))}
+
+
+@app.get("/api/intelligence/corroboration", tags=["intelligence"])
+def intelligence_corroboration(limit: int = 40):
+    """Corpus-wide corroboration, computed deterministically on read.
+
+    Not cached and not precomputed: the support behind a claim is a function of
+    what is currently stored, and a stale corroboration count is worse than none.
+    """
+    _require_db()
+    rows = store.all_finding_rows()
+    groups = intelligence.assess_all(rows)
+    return {
+        "total_findings": len(rows),
+        "independently_corroborated": sum(
+            1 for c in groups if c.status == intelligence.INDEPENDENT),
+        "multi_source": sum(1 for c in groups if c.status == intelligence.MULTI),
+        "single_source": sum(1 for c in groups if c.status == intelligence.SINGLE),
+        "groups": [c.as_dict() for c in groups[:max(1, min(limit, 200))]],
+    }
+
+
+@app.get("/api/intelligence/decisions", tags=["intelligence"])
+def intelligence_decisions():
+    """Routing policy and observed routing behaviour."""
+    _require_db()
+    stats = store.intelligence_stats()
+    return {"provider": decision.provider_status(),
+            "observed_routes": stats.get("decision_routes", {}),
+            "decisions_recorded": stats.get("decisions", 0),
+            "avg_latency_ms": stats.get("avg_decision_latency_ms")}
 
 
 @app.get("/", include_in_schema=False)

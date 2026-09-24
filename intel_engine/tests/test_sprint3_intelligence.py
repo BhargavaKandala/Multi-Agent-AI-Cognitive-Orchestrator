@@ -1,0 +1,370 @@
+"""Sprint 3 verification — the persistent intelligence layer.
+
+    venv\\Scripts\\python.exe -m tests.test_sprint3_intelligence
+
+No model is called. Everything a model would decide is stubbed, so this suite
+tests what the CODE guarantees: normalisation, validation, provenance, routing,
+corroboration and contradiction. Those are the properties that must hold on
+every run regardless of what any model says on the day.
+
+Database sections create rows under a dedicated prefix and clean up after
+themselves.
+"""
+
+import sys
+import uuid
+from datetime import date
+from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
+
+from sqlalchemy import delete, select  # noqa: E402
+
+import intelligence  # noqa: E402
+import storage  # noqa: E402
+from decision import routing  # noqa: E402
+from decision.base import (DEEP_ANALYSIS, RELEVANCE, Decision,  # noqa: E402
+                           decision_from_distribution, degraded_decision,
+                           softmax_over)
+from decision.local_logit import LocalLogitProvider  # noqa: E402
+from intelligence.schemas import (ExtractedFinding,  # noqa: E402
+                                  ExtractedRelationship, ExtractionResult)
+from storage.db import engine  # noqa: E402
+from storage.models import (contradictions, documents, entities,  # noqa: E402
+                            entity_aliases, findings, relationships)
+
+RESULTS: list[tuple[str, bool, str]] = []
+TEST_URL = "http://sprint3-test/"
+RUN = "t3_" + uuid.uuid4().hex[:8]
+
+
+def check(label: str, ok: bool, detail: str = "") -> None:
+    RESULTS.append((label, ok, detail))
+    print(f"  {'PASS' if ok else 'FAIL'}  {label}")
+    if detail:
+        print(f"        {detail}")
+
+
+class Art:
+    def __init__(self, url, title, content):
+        self.url, self.title, self.content = url, title, content
+        self.source, self.published_at, self.image_url = "T3 Wire", "2026-09-20", None
+
+
+def cleanup():
+    with engine().begin() as conn:
+        ids = [r[0] for r in conn.execute(
+            select(documents.c.document_id)
+            .where(documents.c.url.like(f"{TEST_URL}%"))).all()]
+        if ids:
+            conn.execute(delete(findings).where(findings.c.document_id.in_(ids)))
+            conn.execute(delete(documents).where(documents.c.document_id.in_(ids)))
+        conn.execute(delete(entity_aliases).where(
+            entity_aliases.c.surface_form.like("T3X%")))
+        conn.execute(delete(entities).where(entities.c.canonical_name.like("T3X%")))
+
+
+def main() -> int:
+    print("=== 1. Entity normalisation (deterministic) ===")
+    nk = intelligence.name_key
+    for label, names in [
+        ("jurisdiction", ["Government of India", "Indian government",
+                          "India government", "Govt. of India", "GoI"]),
+        ("ministry", ["Ministry of Education",
+                      "Ministry of Education, Government of India", "MoE",
+                      "Education Ministry", "Min. of Education"]),
+        ("commission", ["UGC", "University Grants Commission",
+                        "University Grants Commission (New Delhi)"]),
+    ]:
+        keys = {nk(n) for n in names}
+        check(f"{label}: {len(names)} spellings -> one key",
+              len(keys) == 1 and all(keys), str(keys))
+
+    for a, b in [("Ministry of Education", "Ministry of Health"),
+                 ("UGC", "AICTE"), ("NCERT", "NEP"),
+                 ("Government of India", "Ministry of Education")]:
+        check(f"distinct: {a} != {b}", nk(a) != nk(b))
+
+    check("empty input yields empty key, never a shared one", nk("") == "")
+    check("a name of only stopwords does not collapse to empty",
+          nk("Government of India") != "",
+          "an empty key would merge every such entity into one")
+
+    print("\n=== 2. Statement keys and Indian numbering ===")
+    sk = intelligence.statement_key
+    a = sk("The Ministry allocated Rs 36,006 crore to Madhya Pradesh for schools")
+    b = sk("Rs 36,006 crore was allocated by the Ministry to Madhya Pradesh for schools")
+    c = sk("The Ministry allocated Rs 12,000 crore to Kerala for teacher training")
+    check("paraphrase of one claim shares a key", a == b)
+    check("a different claim does not", a != c)
+    nums = intelligence.numbers_in
+    check("crore scaling", nums("Rs 36,006 crore") == [360060000000.0],
+          str(nums("Rs 36,006 crore")))
+    check("crore and billion compare equal",
+          nums("Rs 36,006 crore") == nums("Rs 360.06 billion"),
+          "without this every cross-source figure reads as a conflict")
+    check("lakh scaling", nums("5 lakh students") == [500000.0])
+
+    print("\n=== 3. Extraction validation rejects bad structure ===")
+    good = {"finding_type": "funding",
+            "statement": "The Ministry of Education allocated Rs 36,006 crore to "
+                         "Madhya Pradesh for school infrastructure in 2026.",
+            "entities": [{"name": "Ministry of Education",
+                          "entity_type": "government_body"}],
+            "confidence": 0.8}
+    check("a well-formed finding validates",
+          ExtractedFinding.model_validate(good).finding_type == "funding")
+
+    bad_cases = [
+        ("invented finding_type", {**good, "finding_type": "vibes"}),
+        ("statement too short", {**good, "statement": "Funding rose."}),
+        ("meta-commentary", {**good,
+                             "statement": "This article discusses the education "
+                                          "budget and its implications for states."}),
+        ("confidence out of range", {**good, "confidence": 1.7}),
+        ("entity name empty", {**good, "entities": [{"name": "",
+                                                     "entity_type": "organisation"}]}),
+    ]
+    for label, payload in bad_cases:
+        try:
+            ExtractedFinding.model_validate(payload)
+            check(f"rejects {label}", False, "accepted invalid input")
+        except Exception:
+            check(f"rejects {label}", True)
+
+    try:
+        ExtractedRelationship.model_validate(
+            {"subject": "UGC", "predicate": "regulates", "object": "ugc"})
+        check("rejects self-referential relationship", False)
+    except Exception:
+        check("rejects self-referential relationship", True)
+    try:
+        ExtractedRelationship.model_validate(
+            {"subject": "A", "predicate": "befriends", "object": "B"})
+        check("rejects invented predicate", False)
+    except Exception:
+        check("rejects invented predicate", True)
+
+    print("\n=== 4. Unanchored relationships are dropped ===")
+    from intelligence.extract import _validate
+    from intelligence.schemas import ValidationReport
+    raw = ExtractionResult(
+        findings=[ExtractedFinding.model_validate(good)],
+        relationships=[
+            ExtractedRelationship(subject="Ministry of Education",
+                                  predicate="funds", object="Ghost Authority"),
+        ])
+    rep = ValidationReport()
+    out = _validate(raw, rep)
+    check("relationship with an endpoint in no finding is dropped",
+          len(out.relationships) == 0 and rep.proposed_relationships == 1,
+          "no stored evidence mentions it, so there is no provenance for the edge")
+    check("the rejection is recorded, not silent", bool(rep.rejections))
+
+    print("\n=== 5. Decision probabilities ===")
+    dist = softmax_over({"YES": -0.0026, "NO": -6.19})
+    check("logprobs become a distribution summing to 1",
+          abs(sum(dist.values()) - 1.0) < 1e-6, str({k: round(v, 4) for k, v in dist.items()}))
+    check("the stronger logprob wins", dist["YES"] > 0.99)
+    d = decision_from_distribution(RELEVANCE, {"RELEVANT": 0.8, "PARTIAL": 0.15,
+                                               "OFFTOPIC": 0.05},
+                                   provider="p", model="m", latency_ms=5)
+    check("margin is top minus runner-up", abs(d.margin - 0.65) < 1e-9, str(d.margin))
+    deg = degraded_decision(RELEVANCE, provider="p", model="m", note="unavailable")
+    check("a failed decision is degraded with zero confidence, not a guess",
+          deg.degraded and deg.confidence == 0.0 and deg.label == RELEVANCE.safe_label)
+
+    print("\n=== 6. Label matching survives tokenisation ===")
+    match = LocalLogitProvider._match_labels
+    got = match(RELEVANCE, {" RELEVANT": -0.1, "OFF": -2.0, "banana": -9.0})
+    check("leading space and truncation both map to labels",
+          set(got) == {"RELEVANT", "OFFTOPIC"}, str(got))
+    check("an unrelated token is ignored", "banana" not in got)
+    check("no label present yields nothing (reported, not guessed)",
+          match(RELEVANCE, {"banana": -1.0}) == {})
+
+    print("\n=== 7. Confidence-gated routing ===")
+    def dec(name, label, conf, margin=0.5, degraded=False):
+        return Decision(decision_type=name, label=label, confidence=conf,
+                        margin=margin, provider="t", model="t", latency_ms=1,
+                        degraded=degraded)
+
+    r = routing.route({"relevance": dec("relevance", "OFFTOPIC", 0.97),
+                       "deep_analysis_required": dec("deep_analysis_required", "NO", 0.9)})
+    check("confidently off-topic -> skip", r.route == routing.SKIP and not r.analyse)
+
+    r = routing.route({"relevance": dec("relevance", "RELEVANT", 0.95),
+                       "deep_analysis_required": dec("deep_analysis_required", "YES", 0.9)})
+    check("relevant + specific -> deep", r.route == routing.DEEP and r.analyse)
+
+    r = routing.route({"relevance": dec("relevance", "RELEVANT", 0.40)})
+    check("low-confidence relevance -> review, NOT skip",
+          r.route == routing.REVIEW,
+          "uncertainty must earn scrutiny; never discard on a weak signal")
+
+    r = routing.route({"relevance": dec("relevance", "RELEVANT", 0.95, margin=0.02),
+                       "deep_analysis_required": dec("deep_analysis_required", "YES", 0.9)})
+    check("high confidence but tiny margin -> review",
+          r.route == routing.REVIEW,
+          "0.51/0.49 and 0.51/0.02 must not be treated alike")
+
+    r = routing.route({"relevance": dec("relevance", "RELEVANT", 0.95),
+                       "deep_analysis_required": dec("deep_analysis_required", "NO", 0.9),
+                       "importance": dec("importance", "HIGH", 0.9)})
+    check("thin but important -> deep", r.route == routing.DEEP)
+
+    r = routing.route({"relevance": dec("relevance", "RELEVANT", 0.95),
+                       "deep_analysis_required": dec("deep_analysis_required", "NO", 0.9),
+                       "importance": dec("importance", "LOW", 0.9)})
+    check("thin and unimportant -> validate (stored, not analysed)",
+          r.route == routing.VALIDATE)
+
+    r = routing.route({"relevance": dec("relevance", "RELEVANT", 0.95),
+                       "deep_analysis_required": dec("deep_analysis_required", "YES", 0.9),
+                       "prompt_injection_risk": dec("prompt_injection_risk", "YES", 0.95)})
+    check("suspected injection -> review, held from the reasoner",
+          r.route == routing.REVIEW)
+
+    r = routing.route({"relevance": dec("relevance", "RELEVANT", 0.0, degraded=True)})
+    check("a degraded decision routes to review, never skip",
+          r.route == routing.REVIEW)
+
+    print("\n=== 8. Corroboration counts SOURCES, not documents ===")
+    def row(fid, doc, src, name, statement="x", chash=None, ev=None):
+        return {"finding_id": fid, "document_id": doc, "source_id": src,
+                "source_name": name, "statement": statement,
+                "statement_key": "k1", "content_hash": chash,
+                "published_date": "2026-09-01", "event_date": ev}
+
+    one = intelligence.assess([row(1, 10, 100, "A")])
+    check("one source -> single_source", one.status == intelligence.SINGLE)
+
+    same_src = intelligence.assess([row(1, 10, 100, "A"), row(2, 11, 100, "A")])
+    check("two documents from ONE source -> multi_source, not independent",
+          same_src.status == intelligence.MULTI,
+          "the same outlet repeating itself is not confirmation")
+
+    indep = intelligence.assess([row(1, 10, 100, "A"), row(2, 11, 200, "B")])
+    check("two distinct sources -> independently_corroborated",
+          indep.status == intelligence.INDEPENDENT)
+    check("distinct source count is reported", indep.supporting_source_count == 2)
+
+    synd = intelligence.assess([row(1, 10, 100, "A", chash="SAME"),
+                                row(2, 11, 200, "B", chash="SAME")])
+    check("identical body across outlets -> multi_source, NOT independent",
+          synd.status == intelligence.MULTI,
+          "syndication is one report, however many sites carry it")
+    check("syndication is flagged explicitly", synd.syndicated is True)
+
+    print("\n=== 9. Contradiction detection ===")
+    conflicts = intelligence.detect([
+        row(1, 10, 100, "A", "Allocation is Rs 36,006 crore for the state"),
+        row(2, 11, 200, "B", "Allocation is Rs 12,000 crore for the state"),
+    ])
+    check("incompatible figures are detected", len(conflicts) == 1
+          and conflicts[0].kind == "numeric_mismatch",
+          conflicts[0].detail if conflicts else "none found")
+
+    agree = intelligence.detect([
+        row(1, 10, 100, "A", "Allocation is Rs 36,006 crore"),
+        row(2, 11, 200, "B", "About Rs 36,000 crore was allocated"),
+    ])
+    check("rounded restatement is NOT a contradiction", agree == [],
+          "36,006 vs 36,000 is within tolerance")
+
+    same_doc = intelligence.detect([
+        row(1, 10, 100, "A", "Allocation is Rs 36,006 crore"),
+        row(2, 10, 100, "A", "Allocation is Rs 12,000 crore"),
+    ])
+    check("one document disagreeing with itself is not a source conflict",
+          same_doc == [], "that is an extraction artefact")
+
+    dates = intelligence.detect([
+        row(1, 10, 100, "A", "The scheme was approved", ev=date(2026, 3, 1)),
+        row(2, 11, 200, "B", "The scheme was approved", ev=date(2026, 5, 1)),
+    ])
+    check("conflicting dates are detected", len(dates) == 1
+          and dates[0].kind == "date_mismatch")
+
+    print("\n=== 10. Persistence and provenance (database) ===")
+    health = storage.healthcheck()
+    if not health.get("connected"):
+        check("database reachable", False, health.get("error", ""))
+        return summary()
+    cleanup()
+
+    uid = storage.upsert_document(
+        Art(TEST_URL + "doc-a", "T3 test document",
+            "The Ministry of Education allocated funds to Madhya Pradesh."),
+        query="t3")
+    with engine().connect() as conn:
+        doc_id = conn.execute(select(documents.c.document_id)
+                              .where(documents.c.doc_uid == uid)).scalar_one()
+
+    result = ExtractionResult(
+        findings=[ExtractedFinding.model_validate({
+            "finding_type": "funding",
+            "statement": "The Ministry of Education allocated Rs 36,006 crore to "
+                         "Madhya Pradesh for school infrastructure in 2026.",
+            "entities": [{"name": "T3X Ministry of Education",
+                          "entity_type": "government_body", "role": "actor"},
+                         {"name": "T3X Madhya Pradesh", "entity_type": "location"}],
+            "locations": [{"country": "India", "state": "Madhya Pradesh"}],
+            "confidence": 0.9})],
+        relationships=[ExtractedRelationship(subject="T3X Ministry of Education",
+                                             predicate="funds",
+                                             object="T3X Madhya Pradesh")])
+    pr = intelligence.persist_extraction(result, document_id=doc_id, run_id=None,
+                                         extraction_model="test-model")
+    check("finding written", pr.findings_written == 1, str(pr.as_dict()))
+    check("entities created", pr.entities_created == 2)
+    check("relationship written with evidence",
+          pr.relationships_written == 1 and pr.evidence_written == 1,
+          "an edge with no evidence row must not exist")
+    check("location written", pr.locations_written == 1)
+
+    with engine().connect() as conn:
+        fid = conn.execute(select(findings.c.finding_id)
+                           .where(findings.c.document_id == doc_id)).scalar_one()
+    prov = storage.finding_provenance(fid)
+    check("provenance resolves claim -> document -> source",
+          prov and prov["document_id"] == doc_id and prov["url"].startswith(TEST_URL),
+          prov["url"] if prov else "none")
+    check("provenance carries the entities", len(prov["entities"]) == 2)
+    check("provenance carries the location", len(prov["locations"]) == 1)
+    check("location is labelled model-derived, not asserted as gazetteer",
+          prov["locations"][0]["extraction_method"] == "model")
+
+    # Re-persisting the same knowledge must not duplicate the edge.
+    pr2 = intelligence.persist_extraction(result, document_id=doc_id, run_id=None,
+                                          extraction_model="test-model")
+    check("a repeated relationship adds evidence, not a duplicate edge",
+          pr2.relationships_written == 0,
+          "that is what makes relationship corroboration countable")
+    check("aliases are reused on the second pass", pr2.entities_created == 0)
+
+    print("\n=== 11. Alias resolution across spellings ===")
+    from intelligence.persist import resolve_entity
+    with engine().begin() as conn:
+        first = resolve_entity(conn, "T3X Ministry of Education", "government_body")
+        second = resolve_entity(conn, "T3X Education Ministry", "government_body")
+        third = resolve_entity(conn, "T3X Ministry of Education, Government of India",
+                               "government_body")
+    check("three spellings resolve to ONE entity",
+          first == second == third, f"{first}, {second}, {third}")
+
+    cleanup()
+    return summary()
+
+
+def summary() -> int:
+    failed = [r for r in RESULTS if not r[1]]
+    print("\n" + "=" * 62)
+    print(f"SPRINT 3: {len(RESULTS) - len(failed)}/{len(RESULTS)} checks passed")
+    for label, _ok, detail in failed:
+        print(f"  FAILED: {label}  {detail}")
+    return 1 if failed else 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())
