@@ -24,7 +24,11 @@ from sqlalchemy import delete, inspect, select, text  # noqa: E402
 import storage  # noqa: E402
 from storage import repositories as repo  # noqa: E402
 from storage.db import engine  # noqa: E402
-from storage.models import briefs, chunks, documents, findings, runs  # noqa: E402
+# `source_analyses` is Sprint 1's `findings` table, renamed in Sprint 3 when
+# `findings` was needed for structured claims. The rows and their meaning are
+# unchanged, so these assertions still test exactly what they did before.
+from storage.models import (briefs, chunks, documents, runs,  # noqa: E402
+                            source_analyses)
 
 RESULTS: list[tuple[str, bool, str]] = []
 TEST_RUN = "t1_" + uuid.uuid4().hex[:8]
@@ -47,7 +51,8 @@ class FakeArticle:
 
 def cleanup() -> None:
     with engine().begin() as conn:
-        conn.execute(delete(findings).where(findings.c.run_id.like("t1_%")))
+        conn.execute(delete(source_analyses).where(
+            source_analyses.c.run_id.like("t1_%")))
         conn.execute(delete(briefs).where(briefs.c.run_id.like("t1_%")))
         conn.execute(delete(runs).where(runs.c.run_id.like("t1_%")))
         conn.execute(delete(documents).where(documents.c.url.like("http://sprint1-test/%")))
@@ -66,7 +71,8 @@ def main() -> int:
 
     insp = inspect(engine())
     tables = set(insp.get_table_names())
-    expected = {"sources", "documents", "chunks", "runs", "findings", "briefs"}
+    expected = {"sources", "documents", "chunks", "runs",
+                "source_analyses", "briefs"}
     check("all six Sprint-1 tables exist", expected <= tables,
           f"missing: {sorted(expected - tables) or 'none'}")
     check("alembic_version table present (migration ran, not create_all)",
@@ -133,7 +139,8 @@ def main() -> int:
     repo.save_finding(TEST_RUN, uid1, {"identified_trends": ["a", "b"]},
                       "A brief.", "test-model")
     with engine().connect() as conn:
-        f = conn.execute(select(findings).where(findings.c.run_id == TEST_RUN)).one()
+        f = conn.execute(select(source_analyses).where(
+            source_analyses.c.run_id == TEST_RUN)).one()
     check("finding stored", f.brief == "A brief.")
     check("notes land in JSONB as a dict, queryable",
           isinstance(f.notes, dict) and f.notes["identified_trends"] == ["a", "b"],
@@ -143,8 +150,9 @@ def main() -> int:
 
     repo.save_finding(TEST_RUN, uid1, '{"x": 1}', "Pre-serialised.", "test-model")
     with engine().connect() as conn:
-        f2 = conn.execute(select(findings).where(
-            findings.c.run_id == TEST_RUN, findings.c.brief == "Pre-serialised.")).one()
+        f2 = conn.execute(select(source_analyses).where(
+            source_analyses.c.run_id == TEST_RUN,
+            source_analyses.c.brief == "Pre-serialised.")).one()
     check("a pre-serialised JSON string is accepted too", f2.notes == {"x": 1})
 
     before = repo.stats()["findings"]
@@ -183,8 +191,8 @@ def main() -> int:
     with engine().begin() as conn:
         conn.execute(delete(runs).where(runs.c.run_id == TEST_RUN))
     with engine().connect() as conn:
-        left = conn.execute(select(text("count(*)")).select_from(findings)
-                            .where(findings.c.run_id == TEST_RUN)).scalar_one()
+        left = conn.execute(select(text("count(*)")).select_from(source_analyses)
+                            .where(source_analyses.c.run_id == TEST_RUN)).scalar_one()
     check("deleting a run cascades to its findings", left == 0, f"left={left}")
 
     print("\n=== 8. Error messages are actionable ===")
