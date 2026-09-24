@@ -270,10 +270,10 @@ const Views = (() => {
   /* ======================================================================
      FINDINGS
      ====================================================================== */
-  const Findings = {
+  const Analyses = {
     async render(el) {
       el.innerHTML = pageHeader({
-        title: "Findings",
+        title: "Source analyses",
         sub: "Analysed sources, each linked to the document it was drawn from.",
       }) + `<section class="panel" id="f-panel">${loading(6)}</section>`;
       let data;
@@ -337,5 +337,370 @@ const Views = (() => {
     },
   };
 
-  return { Overview, Corpus, Sources, Findings, Geography };
+
+  /* ======================================================================
+     SPRINT 3 — the intelligence layer
+     Findings, entities, relationships and the decision layer, each rendered
+     from real API data. Provenance is navigable: a finding opens its own
+     trail, and every trail ends at a source URL.
+     ====================================================================== */
+
+  const TYPE_LABEL = t => String(t || "unknown").replace(/_/g, " ");
+
+  /* Corroboration status is the one place colour carries a judgement, so it
+     gets its own vocabulary rather than reusing the document-type palette. */
+  const CORROB = {
+    independently_corroborated: { cls: "badge-gov",     label: "INDEPENDENT" },
+    multi_source:               { cls: "badge-dataset", label: "MULTI-SOURCE" },
+    single_source:              { cls: "badge-unknown", label: "SINGLE SOURCE" },
+    contradicted:               { cls: "badge-news",    label: "CONTRADICTED" },
+  };
+  const corrobBadge = s => {
+    const c = CORROB[s] || CORROB.single_source;
+    return `<span class="badge ${c.cls}">${esc(c.label)}</span>`;
+  };
+
+  const Findings = {
+    state: { finding_type: "", q: "", offset: 0, limit: 25 },
+
+    async render(el) {
+      el.innerHTML = pageHeader({
+        title: "Findings",
+        sub: "Structured claims extracted from evidence. Every claim links to the document it came from.",
+      }) + `<section class="panel"><div id="f3-panel">${loading(6)}</div></section>`;
+      await this.load();
+    },
+
+    async load() {
+      const host = document.getElementById("f3-panel");
+      if (!host) return;
+      const s = this.state;
+      const qs = new URLSearchParams();
+      if (s.finding_type) qs.set("finding_type", s.finding_type);
+      if (s.q) qs.set("q", s.q);
+      qs.set("limit", s.limit); qs.set("offset", s.offset);
+
+      let data, summary;
+      try {
+        [data, summary] = await Promise.all([
+          api("/api/intelligence/findings?" + qs.toString()),
+          api("/api/intelligence/summary"),
+        ]);
+      } catch (e) {
+        host.innerHTML = errorState({ title: "Cannot load findings", body: e.message });
+        return;
+      }
+
+      if (!summary.stats.findings) {
+        host.innerHTML = empty({
+          title: "No findings extracted yet",
+          body: "Findings are produced when a research run analyses a source. Open the research console and run a question.",
+        });
+        return;
+      }
+
+      const types = summary.stats.findings_by_type || {};
+      host.innerHTML = `
+        <div class="filters">
+          <button class="chip" data-t="" aria-pressed="${!s.finding_type}">All types</button>
+          ${Object.entries(types).map(([t, n]) => `<button class="chip" data-t="${esc(t)}"
+             aria-pressed="${s.finding_type === t}">${esc(TYPE_LABEL(t))} ${n}</button>`).join("")}
+          <span class="filter-spacer">${data.total
+            ? `${s.offset + 1}–${s.offset + data.items.length} of ${num(data.total)}`
+            : "no matches"}</span>
+        </div>
+        ${data.items.length ? data.items.map(f => `
+          <div class="region">
+            <div class="region-head">
+              <span class="badge badge-${UI.docType(f.doc_type).cls}">${
+                esc(TYPE_LABEL(f.finding_type))}</span>
+              ${f.confidence != null ? `<span class="region-tag">confidence ${
+                f.confidence.toFixed(2)}</span>` : ""}
+              ${f.event_date ? `<span class="region-tag">${esc(f.event_date)}</span>` : ""}
+              <span class="region-tag" style="margin-left:auto">${
+                esc(f.extraction_model || "")}</span>
+            </div>
+            <div style="font-size:15px;line-height:1.5;margin-bottom:var(--s2)">${
+              esc(f.statement)}</div>
+            ${f.entities.length ? `<div style="margin-bottom:var(--s2)">${
+              f.entities.map(en => `<span class="term">${esc(en.name)}</span>`).join("")
+            }</div>` : ""}
+            <div class="doc-meta">
+              ${tierBadge(f.authority_tier)}
+              ${esc(f.source_name || "unattributed")} ·
+              ${f.url ? `<a href="${esc(f.url)}" target="_blank" rel="noopener">${
+                esc((f.document_title || "source").slice(0, 60))} ↗</a>` : "no url"}
+              · <button class="btn btn-sm btn-ghost" data-prov="${f.finding_id}"
+                  style="padding:1px 6px">why?</button>
+            </div>
+            <div id="prov-${f.finding_id}"></div>
+          </div>`).join("")
+          : empty({ title: "No findings match", body: "Clear the filters to see all." })}
+        ${data.total > s.limit ? `<div class="filters" style="border-bottom:0;border-top:1px solid var(--line)">
+          <button class="btn btn-sm" id="f3-prev" ${s.offset ? "" : "disabled"}>← Newer</button>
+          <button class="btn btn-sm" id="f3-next"
+            ${s.offset + s.limit >= data.total ? "disabled" : ""}>Older →</button>
+        </div>` : ""}`;
+
+      host.querySelectorAll("[data-t]").forEach(b => b.addEventListener("click", () => {
+        this.state.finding_type = b.dataset.t; this.state.offset = 0; this.load();
+      }));
+      host.querySelectorAll("[data-prov]").forEach(b =>
+        b.addEventListener("click", () => showProvenance(b.dataset.prov)));
+      const prev = host.querySelector("#f3-prev"), next = host.querySelector("#f3-next");
+      if (prev) prev.addEventListener("click", () => {
+        this.state.offset = Math.max(0, this.state.offset - this.state.limit); this.load();
+      });
+      if (next) next.addEventListener("click", () => {
+        this.state.offset += this.state.limit; this.load();
+      });
+    },
+  };
+
+  /* The provenance trail — the answer to "why does the system believe this?".
+     Rendered inline beneath the claim so the question and answer stay together. */
+  async function showProvenance(findingId) {
+    const host = document.getElementById("prov-" + findingId);
+    if (!host) return;
+    if (host.dataset.open) { host.innerHTML = ""; delete host.dataset.open; return; }
+    host.dataset.open = "1";
+    host.innerHTML = loading(2);
+    let p;
+    try { p = await api("/api/intelligence/findings/" + findingId); }
+    catch (e) { host.innerHTML = errorState({ title: "Cannot load provenance", body: e.message }); return; }
+
+    const chain = [
+      ["Claim", esc(p.statement)],
+      ["Document", p.url
+        ? `<a href="${esc(p.url)}" target="_blank" rel="noopener">${esc(p.title || "(untitled)")} ↗</a>`
+        : esc(p.title || "(untitled)")],
+      ["Source", `${tierBadge(p.authority_tier)} ${esc(p.source_name || "unattributed")}${
+        p.publisher && p.publisher !== p.source_name ? " · " + esc(p.publisher) : ""}`],
+      ["Published", esc(p.published_date || "undated")],
+      ["Retrieved", esc(relTime(p.retrieved_at))],
+      ["Licence", esc(p.licence || "unspecified")],
+      ["Extraction", `${esc(p.extraction_method)} · ${esc(p.extraction_model || "?")}`],
+    ];
+
+    host.innerHTML = `
+      <div style="margin-top:var(--s3);border-left:2px solid var(--accent-line);
+                  padding-left:var(--s3)">
+        <div class="panel-note" style="margin-bottom:var(--s2)">PROVENANCE TRAIL</div>
+        ${chain.map(([k, v]) => `<div class="plan-row">
+          <span class="plan-key">${esc(k)}</span><span>${v}</span></div>`).join("")}
+        ${p.entities.length ? `<div class="plan-row"><span class="plan-key">Entities</span>
+          <span>${p.entities.map(e => `<span class="term">${esc(e.canonical_name)}
+            <span style="color:var(--ink-4)">${esc(e.entity_type)}</span></span>`).join("")}</span>
+        </div>` : ""}
+        ${p.locations.length ? `<div class="plan-row"><span class="plan-key">Locations</span>
+          <span>${p.locations.map(l => `<span class="term">${
+            esc([l.city, l.district, l.state, l.country].filter(Boolean).join(", "))}
+            <span style="color:var(--ink-4)">${esc(l.extraction_method)}</span></span>`).join("")}</span>
+        </div>` : ""}
+        <div class="plan-row"><span class="plan-key">Corroboration</span><span>${
+          p.corroborating.length
+            ? `${p.corroborating.length} other finding${p.corroborating.length === 1 ? "" : "s"} make the same claim:<br>`
+              + p.corroborating.map(c => `<span class="doc-meta">· ${
+                  esc(c.source_name || "unattributed")}${c.url
+                  ? ` — <a href="${esc(c.url)}" target="_blank" rel="noopener">source ↗</a>` : ""}</span>`).join("<br>")
+            : `<span class="doc-meta">single source — no other document in the corpus makes this claim</span>`
+        }</span></div>
+        ${p.contradictions.length ? `<div class="plan-row">
+          <span class="plan-key">Conflicts</span><span>${p.contradictions.map(c =>
+            `<span class="badge badge-news">${esc(c.kind.replace(/_/g, " "))}</span>
+             <span class="doc-meta">${esc(c.detail || "")}</span>`).join("<br>")}</span></div>` : ""}
+        ${p.decisions.length ? `<div class="plan-row"><span class="plan-key">Decisions</span>
+          <span>${p.decisions.map(dd => `<span class="doc-meta">${esc(dd.decision_type)} =
+            <b>${esc(dd.label)}</b> ${dd.confidence != null ? "(" + dd.confidence.toFixed(2) + ")" : ""}
+            · ${esc(dd.provider)}/${esc(dd.model || "?")}${
+              dd.latency_ms ? " · " + dd.latency_ms + "ms" : ""}</span>`).join("<br>")}</span>
+        </div>` : ""}
+      </div>`;
+  }
+
+  const Entities = {
+    async render(el) {
+      el.innerHTML = pageHeader({
+        title: "Entities",
+        sub: "Canonical actors. Multiple spellings of one organisation are collapsed into a single record.",
+      }) + `<section class="panel" id="e3-panel">${loading(5)}</section>`;
+      let data, summary;
+      try {
+        [data, summary] = await Promise.all([
+          api("/api/intelligence/entities?limit=100"),
+          api("/api/intelligence/summary"),
+        ]);
+      } catch (e) {
+        document.getElementById("e3-panel").innerHTML =
+          errorState({ title: "Cannot load entities", body: e.message });
+        return;
+      }
+      const host = document.getElementById("e3-panel");
+      if (!data.entities.length) {
+        host.innerHTML = empty({
+          title: "No entities yet",
+          body: "Entities are created when findings are extracted. Run a research question first.",
+        });
+        return;
+      }
+      const merged = summary.stats.entities_with_multiple_aliases || 0;
+      host.innerHTML = `
+        <div class="panel-head">
+          <h2 class="panel-title">Canonical entities</h2>
+          <span class="panel-note">${num(summary.stats.entities)} entities ·
+            ${num(summary.stats.aliases)} aliases ·
+            <b>${num(merged)}</b> with more than one spelling collapsed</span>
+        </div>
+        <div class="table-wrap"><table>
+          <thead><tr><th>Entity</th><th>Type</th><th class="num">Findings</th>
+            <th>Known spellings</th></tr></thead>
+          <tbody>${data.entities.map(e => `<tr>
+            <td><span class="doc-title">${esc(e.canonical_name)}</span></td>
+            <td class="shrink"><span class="badge">${esc(TYPE_LABEL(e.entity_type))}</span></td>
+            <td class="num shrink">${num(e.finding_count)}</td>
+            <td>${e.aliases.length > 1
+              ? e.aliases.map(a => `<span class="term">${esc(a)}</span>`).join("")
+              : `<span class="doc-meta">one spelling</span>`}</td>
+          </tr>`).join("")}</tbody>
+        </table></div>`;
+    },
+  };
+
+  const Relationships = {
+    async render(el) {
+      el.innerHTML = pageHeader({
+        title: "Relationships",
+        sub: "Typed connections between entities. Each one is backed by the documents that support it — none exists because a model asserted it.",
+      }) + `<section class="panel" id="r3-panel">${loading(5)}</section>`;
+      let data;
+      try { data = await api("/api/intelligence/relationships?limit=100"); }
+      catch (e) {
+        document.getElementById("r3-panel").innerHTML =
+          errorState({ title: "Cannot load relationships", body: e.message });
+        return;
+      }
+      const host = document.getElementById("r3-panel");
+      if (!data.relationships.length) {
+        host.innerHTML = empty({
+          title: "No relationships yet",
+          body: "Relationships are extracted alongside findings, and are only stored when both endpoints appear in the same evidence.",
+        });
+        return;
+      }
+      host.innerHTML = `
+        <div class="panel-head">
+          <h2 class="panel-title">Evidence-backed relationships</h2>
+          <span class="panel-note">${data.relationships.length} shown · ordered by supporting documents</span>
+        </div>
+        <div class="table-wrap"><table>
+          <thead><tr><th>Subject</th><th>Predicate</th><th>Object</th>
+            <th class="num">Documents</th><th class="num">Findings</th></tr></thead>
+          <tbody>${data.relationships.map(r => `<tr>
+            <td><span class="doc-title">${esc(r.subject)}</span>
+              <span class="doc-meta">${esc(TYPE_LABEL(r.subject_type))}</span></td>
+            <td class="shrink"><span class="badge badge-dataset">${
+              esc(TYPE_LABEL(r.predicate))}</span></td>
+            <td><span class="doc-title">${esc(r.object)}</span>
+              <span class="doc-meta">${esc(TYPE_LABEL(r.object_type))}</span></td>
+            <td class="num shrink">${num(r.evidence_documents)}</td>
+            <td class="num shrink">${num(r.evidence_findings)}</td>
+          </tr>`).join("")}</tbody>
+        </table></div>`;
+    },
+  };
+
+  const Decisions = {
+    async render(el) {
+      el.innerHTML = pageHeader({
+        title: "Decision layer",
+        sub: "Cheap bounded classification in front of expensive reasoning, and the corroboration computed over what it let through.",
+      }) + `<div class="grid grid-2" id="d3-panel">${loading(5)}</div>`;
+      let dec, corr;
+      try {
+        [dec, corr] = await Promise.all([
+          api("/api/intelligence/decisions"),
+          api("/api/intelligence/corroboration?limit=20"),
+        ]);
+      } catch (e) {
+        document.getElementById("d3-panel").innerHTML =
+          panel({ body: errorState({ title: "Cannot load the decision layer", body: e.message }) });
+        return;
+      }
+      const p = dec.provider;
+      const routes = dec.observed_routes || {};
+      const rt = p.routing || {};
+
+      document.getElementById("d3-panel").innerHTML =
+        panel({
+          title: "Provider",
+          note: p.enabled ? "enabled" : "disabled",
+          body: `
+            <div class="plan-row"><span class="plan-key">Provider</span>
+              <span>${esc(p.provider)} — ${p.available
+                ? '<span style="color:var(--ok)">available</span>'
+                : '<span style="color:var(--bad)">unavailable</span>'}</span></div>
+            <div class="plan-row"><span class="plan-key">Model</span>
+              <span class="doc-meta">${esc(p.model)}</span></div>
+            <div class="plan-row"><span class="plan-key">Mechanism</span>
+              <span>Constrains the model to one token and reads the probability
+                distribution over the allowed labels. Not prose, and not a
+                confidence the model states about itself.</span></div>
+            <div class="plan-row"><span class="plan-key">Thresholds</span>
+              <span class="doc-meta">high ${rt.high_confidence} · low ${rt.low_confidence}
+                · min margin ${rt.min_margin}</span></div>
+            <div class="plan-row"><span class="plan-key">Decisions</span>
+              <span class="doc-meta">${num(dec.decisions_recorded)} recorded${
+                dec.avg_latency_ms ? " · mean " + dec.avg_latency_ms + " ms" : ""}</span></div>
+            <div class="plan-row"><span class="plan-key">Jev</span>
+              <span class="doc-meta">${p.jev.implemented ? "implemented" : "not implemented"} ·
+                credentials ${p.jev.credentials_configured ? "configured" : "absent"}.
+                Jev is a hosted API; this provider is a local logit-based
+                equivalent and is not Jev.</span></div>`,
+        }) +
+        panel({
+          title: "Routing",
+          note: Object.keys(routes).length ? "observed" : "no runs recorded yet",
+          body: Object.keys(routes).length
+            ? bars(Object.entries(routes).map(([k, v]) => ({
+                key: k, label: k, value: v })))
+              + `<div class="doc-meta" style="margin-top:var(--s3)">${
+                  Object.entries(rt.routes || {}).map(([k, v]) =>
+                    `<b>${esc(k)}</b> — ${esc(v)}`).join("<br>")}</div>`
+            : empty({ title: "No routing recorded", body: "Run a research question to populate this." }),
+        }) +
+        panel({
+          title: "Corroboration",
+          note: `${num(corr.total_findings)} findings`,
+          body: corr.total_findings ? `
+            ${bars([
+              { key: "independent", label: "Independent", value: corr.independently_corroborated },
+              { key: "multi", label: "Multi-source", value: corr.multi_source },
+              { key: "single", label: "Single source", value: corr.single_source },
+            ])}
+            <div class="doc-meta" style="margin-top:var(--s3)">
+              Independent means distinct sources with distinct text. Several
+              documents carrying one syndicated release count as multi-source,
+              not as confirmation.
+            </div>` : empty({ title: "Nothing to corroborate yet" }),
+        }) +
+        panel({
+          title: "Most corroborated claims",
+          flush: true,
+          body: (corr.groups || []).filter(g => g.supporting_source_count > 1).length
+            ? (corr.groups || []).filter(g => g.supporting_source_count > 1)
+                .slice(0, 10).map(g => `<div class="ev-row">
+                  <span class="ev-name">${corrobBadge(g.status)}
+                    ${esc(g.supporting_source_names.join(", ") || "unattributed")}</span>
+                  <span class="ev-n">${g.supporting_source_count}</span>
+                </div>`).join("")
+            : empty({
+                title: "No claim yet has more than one source",
+                body: "Corroboration needs the same claim to appear in documents from different sources. Run more research on one topic.",
+              }),
+        });
+    },
+  };
+
+  return { Overview, Corpus, Sources, Analyses, Geography,
+           Findings, Entities, Relationships, Decisions };
 })();

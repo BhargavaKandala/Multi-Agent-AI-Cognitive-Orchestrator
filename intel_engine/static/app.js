@@ -442,12 +442,17 @@ const Research = (() => {
    Router + shell
    ========================================================================== */
 const ROUTES = {
-  overview:  Views.Overview,
-  corpus:    Views.Corpus,
-  sources:   Views.Sources,
-  findings:  Views.Findings,
-  geography: Views.Geography,
-  research:  Research,
+  overview:      Views.Overview,
+  corpus:        Views.Corpus,
+  sources:       Views.Sources,
+  analyses:      Views.Analyses,
+  // Sprint 3 — the persistent intelligence layer
+  findings:      Views.Findings,
+  entities:      Views.Entities,
+  relationships: Views.Relationships,
+  decisions:     Views.Decisions,
+  geography:     Views.Geography,
+  research:      Research,
 };
 
 let current = null;
@@ -495,6 +500,14 @@ async function refreshShell() {
     const corpus = h.corpus || {};
     const sources = Object.values(corpus.by_source || {}).filter(v => v > 0).length;
     if (sources) $("count-sources").textContent = num(sources);
+    // Sprint 3 counts. Fetched separately so a failure here cannot blank the
+    // rest of the shell.
+    try {
+      const intel = await api("/api/intelligence/summary");
+      const st = intel.stats || {};
+      if (st.findings != null) $("count-claims").textContent = num(st.findings);
+      if (st.entities != null) $("count-entities").textContent = num(st.entities);
+    } catch { /* the shell works without them */ }
     if (h.domain_name) $("brand-domain").textContent = h.domain_name;
   } catch {
     $("db-dot").className = "status-dot bad";
