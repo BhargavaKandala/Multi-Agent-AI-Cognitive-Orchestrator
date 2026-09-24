@@ -1,0 +1,161 @@
+# Architecture
+
+**Current state:** v2 Sprint 3 — persistent intelligence layer
+**Branch:** `sprint-3-intelligence` · **Stable demo:** `main` (v1.0.2)
+
+---
+
+## 1. The pipeline
+
+```
+QUERY → RETRIEVE → CLASSIFY → ANALYSE → EXTRACT → NORMALISE → STORE
+      → RETRIEVE → VERIFY → ANSWER
+```
+
+| Stage | Owner | Model? |
+|---|---|---|
+| QUERY | `query_planner.py` | SLM — turns prose into search terms |
+| RETRIEVE | `pipeline.py`, `connectors/` | no |
+| *gate* | `relevance.py` | no — deterministic, specificity-weighted |
+| CLASSIFY | `decision/` | SLM — one token per question |
+| ANALYSE | `engine.py` (LangGraph) | LLM + VLM |
+| EXTRACT | `intelligence/extract.py` | SLM — proposes, never persists |
+| NORMALISE | `intelligence/normalise.py` | **no** |
+| STORE | `intelligence/persist.py`, `storage/` | no |
+| VERIFY | `intelligence/corroborate.py` | **no** |
+| ANSWER | `engine.synthesize_across_sources` | LLM |
+
+---
+
+## 2. The two invariants
+
+### Provenance is structural
+
+Every finding carries `document_id NOT NULL`. Every relationship is believable
+only through `relationship_evidence`, which names the findings and documents
+supporting it. **There is no way to record a claim, or a connection between two
+entities, without saying which source produced it.** That is enforced by the
+schema, not by convention.
+
+`GET /api/intelligence/findings/{id}` returns the whole trail in one call:
+claim → document → source → URL, plus entities, locations, corroborating
+findings, contradictions, and the decisions taken about the document.
+
+### Determinism where it counts
+
+Identity, corroboration and contradiction **never ask a model**. Whether two
+spellings are one actor must have the same answer every time; a knowledge base
+whose identity rules drift is not a knowledge base.
+
+A model proposes structure. `intelligence/schemas.py` disposes. Raw model JSON
+never reaches the database.
+
+---
+
+## 3. Layers
+
+```
+┌─────────────────────────────────────────────────────────┐
+│ EVIDENCE      sources → documents                       │
+│               url, publisher, published_date, licence,  │
+│               retrieved_at, content_hash                │
+├─────────────────────────────────────────────────────────┤
+│ FINDINGS      structured claims, each tied to ONE        │
+│               document. type, statement, statement_key,  │
+│               event_date, confidence, extraction_method  │
+├─────────────────────────────────────────────────────────┤
+│ ENTITIES      canonical actors + aliases                 │
+│               finding_entities links them to claims      │
+├─────────────────────────────────────────────────────────┤
+│ RELATIONSHIPS typed edges, each backed by                │
+│               relationship_evidence                      │
+├─────────────────────────────────────────────────────────┤
+│ VERIFICATION  corroboration (computed on read)           │
+│               contradictions (stored, never resolved)    │
+└─────────────────────────────────────────────────────────┘
+```
+
+---
+
+## 4. Module map
+
+```
+intel_engine/
+  api.py              FastAPI: the only path into the engine; guardrail chokepoint
+  domain.py           the monitored domain — change the subject here and nowhere else
+  query_planner.py    prose → search plan
+  pipeline.py         news retrieval (shared library, two callers)
+  relevance.py        deterministic gate — OUTRANKS the classifier on relevance
+  engine.py           LangGraph cognition: research → analysis → critic (cyclic)
+  vision.py           VLM: reads each document's lead image
+  ingest.py           scheduled multi-source ingestion (LLM-free)
+  scheduler.py        APScheduler wrapper, off by default
+
+  connectors/         one module per upstream, one interface
+    base.py           HTTP, robots, script-aware prose validation, extraction
+    gov_portal.py     discovery-driven government sources (UGC, AISHE)
+    gov_report_pdf.py PDF fetch + quality gate
+    research_papers.py OpenAlex
+    news.py           wraps pipeline.py
+    datasets.py       data.gov.in (needs a key)
+
+  decision/           ← Sprint 3
+    base.py           DecisionProvider protocol, DecisionSpec, Decision
+    local_logit.py    the working provider — token logprobs
+    jev.py            explicit unimplemented placeholder
+    routing.py        confidence-gated priority
+
+  intelligence/       ← Sprint 3
+    schemas.py        validated contracts (closed vocabularies)
+    extract.py        one model call per document
+    normalise.py      entity keys, statement keys, Indian numbering — no model
+    persist.py        writes with every reference resolved
+    corroborate.py    source counting, syndication detection, contradictions
+
+  storage/
+    db.py             engine, pooling, actionable errors
+    models.py         15 tables
+    repositories.py   the only module that writes SQL
+    migrate_sqlite.py one-time v1 import
+
+  static/             zero-dependency dashboard (ui.js / views.js / app.js)
+  migrations/         Alembic, 0001 → 0003
+  tests/              three executable suites
+```
+
+---
+
+## 5. Model roster
+
+Four roles, each on the smallest model that does its job. Published by
+`/api/health` so the claim is checkable rather than asserted.
+
+| Class | Role | Model | Why |
+|---|---|---|---|
+| SLM 3B | query planning, extraction, **decisions** | `llama3.2-3b-cpu` | highest-frequency calls; measured equal to the 8B at extraction and *better* at planning |
+| LLM 8B | fact-check / self-critique | `llama3-cpu` | a 3B over-flags valid analysis |
+| LLM 8B | brief + cross-source synthesis | `llama3-cpu` | prose quality |
+| VLM 1.8B | lead-image evidence | `moondream-cpu` | describing a photo is easier than reasoning about one |
+
+All local, CPU-pinned, one Ollama daemon, one wire format.
+
+---
+
+## 6. What is NOT implemented
+
+Stated explicitly so nothing here is mistaken for a capability:
+
+* **Vector retrieval / embeddings** — `chunks` table exists, is empty. Sprint 4.
+* **Hybrid retrieval** — structured DB retrieval only.
+* **Geography** — `finding_locations` stores administrative names and a PostGIS
+  point column; **no gazetteer, no coordinates, no map**. Locations are
+  model-derived and labelled as such. The Regions route says so.
+* **Jev provider** — see `docs/DECISION_LAYER.md §7`.
+* **Quality / reward scoring** — Sprint 7.
+* **Multi-agent decomposition** — the graph is still research → analysis → critic.
+
+---
+
+*See also: `docs/DECISION_LAYER.md`, `docs/DATABASE.md`, `docs/API.md`,
+`docs/DEVELOPMENT.md`, `docs/ARCHITECTURE_EVOLUTION.md` (the ten-sprint plan),
+`CONTEXT.md` (change log).*

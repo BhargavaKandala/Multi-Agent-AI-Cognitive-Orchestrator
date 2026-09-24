@@ -68,6 +68,68 @@ Future work attaches at these three seams and nowhere else.
 ## 7. Change Log
 Every structural edit is recorded here. Newest first.
 
+### v2 Sprint 3 — 2026-09-24 · Persistent intelligence layer (branch `sprint-3-intelligence`)
+The pipeline becomes QUERY → RETRIEVE → **CLASSIFY** → ANALYSE → **EXTRACT →
+NORMALISE → STORE** → RETRIEVE → **VERIFY** → ANSWER.
+
+- **Decision layer (`decision/`).** Feasibility measured before design: Ollama's
+  OpenAI-compatible endpoint returns `logprobs`/`top_logprobs` ("YES" −0.0026 →
+  P 0.9974 vs "NO" −6.19 → P 0.0021). `LocalLogitProvider` constrains the model
+  to ONE token and renormalises the distribution over allowed labels — not prose
+  parsing, and not a confidence a model states about itself. `DecisionProvider`
+  is the only contract the pipeline knows.
+- **Intelligence layer (`intelligence/`).** A model PROPOSES structure; validated
+  structure is PERSISTED. Closed vocabularies (10 finding types, 9 entity types,
+  10 predicates). Identity, corroboration and contradiction run **no model**.
+- **Schema (migration 0003, hand-written).** `findings` → `source_analyses`
+  (rename, 46 rows carried across); nine new tables. Provenance is structural:
+  `findings.document_id` is NOT NULL and a relationship is believable only
+  through `relationship_evidence`. Autogenerate proposed altering `findings` in
+  place, which would have destroyed those 46 rows — discarded and hand-written.
+- **Dashboard.** Four routes (findings, entities, relationships, decision layer)
+  with an inline provenance trail: claim → document → source → URL, plus
+  corroborating findings named by source.
+
+**Three real errors found by running it, each fixed and recorded:**
+
+1. **The decision layer could empty a run.** Routing began as a VETO; a real run
+   screened three genuinely relevant education-funding articles into "validate"
+   and analysed NOTHING — fewer reasoning calls, every source lost. Routing now
+   sets PRIORITY. Only confident off-topic and suspected injection block the
+   reasoner, and if screening would empty a run the best source is analysed
+   anyway with the override recorded.
+2. **A weak classifier overturned a deterministic verdict.** The 3B labelled
+   "TN firm on two-language policy… Navodaya Vidyalaya: Education minister"
+   OFFTOPIC at **0.988 confidence**. A *confident* false negative is the worst
+   kind, because confidence is what routing trusts. `relevance.py` now OUTRANKS
+   the classifier: a document that cleared the gate can only be deprioritised,
+   never skipped on the classifier's opinion. Verified next run:
+   `gate_overrode_classifier=1`, and that source produced 2 findings.
+3. **`name_key("Government of India")` returned an EMPTY key**, because
+   "government" and "india" were both dropped — every jurisdiction-only name
+   would have merged into one entity. Jurisdiction qualifiers are now removed
+   only when a distinguishing core survives, and keys are sorted token sets so
+   word order cannot split one actor in two.
+
+**Honest accounting of the saving.** The final run recorded
+`reasoning_calls_avoided = 0`: the deterministic gate had already narrowed 5
+candidates to 2, and the precedence rule correctly blocked the only skip. The
+decision layer saved nothing on that run. Its saving materialises when
+candidates exceed capacity or the gate is in fallback — an earlier measurement
+rejected cricket and navigation boilerplate at confidence 1.000 in 2.5s each.
+
+**Measured end to end:** 538.6s · 2 sources analysed · 5 findings · 3 entities ·
+2 relationships · 2 locations · synthesis produced · corroboration computed
+(5 single_source — correct, nothing was reported twice).
+
+**Tests:** Sprint 1 31/31 · Sprint 2 67/67 · Sprint 3 60/60.
+
+**Not implemented, stated plainly:** vector retrieval and embeddings (Sprint 4),
+hybrid retrieval, a geography gazetteer or coordinates (locations are
+model-derived and labelled as such), quality/reward scoring (Sprint 7), and the
+**Jev provider** — Jev is a hosted API, `decision/jev.py` is an explicit
+unimplemented placeholder, and nothing here is Jev.
+
 ### v2 Sprint 2 — 2026-09-23 · Multi-source domain ingestion (branch `v2-platform`)
 Query-driven retrieval becomes a scheduled, multi-connector sweep over one fixed
 domain (`domain.py` — Educational Policy in India). Ingestion calls **no language

@@ -1,0 +1,131 @@
+# API Reference
+
+Interactive docs at `/docs` when the server is running.
+
+Base: `http://127.0.0.1:8000`
+
+---
+
+## System
+
+### `GET /api/health`
+Provider roster, dataset counts, database status, corpus composition, ingestion
+schedule state. Answers even when the database is down — that is exactly when
+someone is looking at it.
+
+---
+
+## Engine
+
+### `POST /api/run` → `202`
+```json
+{ "query": "India education policy funding", "count": 2 }
+```
+Returns `{"run_id": "..."}` immediately; the work runs on a background thread.
+
+**`429`** if a run is already in progress. One at a time is deliberate: two runs
+on a CPU-only box contend for the same cores and both crawl.
+
+### `GET /api/run/{run_id}`
+Poll. The payload grows as the run proceeds.
+
+Sprint 3 additions:
+
+| Field | Meaning |
+|---|---|
+| `articles[].routing` | route, reason, thresholds, and every decision with its probabilities |
+| `articles[].extraction` | proposed / accepted / rejected counts, rejection reasons, what was persisted |
+| `corroboration` | grouped claims by support status, plus contradictions |
+| `metrics` | see below |
+| `screening_override` | present only when the decision layer rejected everything and the best source was analysed anyway |
+
+**`metrics`** — `retrieved`, `gate_kept`, `screened`, `analysed`, `skipped`,
+`classification_s`, `reasoning_s`, `extraction_s`, `findings_extracted`,
+`entities_created`, `relationships_written`, `route_*`,
+`gate_overrode_classifier`, `contradictions`, `total_s`,
+`reasoning_calls_avoided`.
+
+---
+
+## Corpus *(Sprint 2)*
+
+| Endpoint | Returns |
+|---|---|
+| `GET /api/corpus/summary` | composition, 30-day activity, ingestion state |
+| `GET /api/corpus/documents` | paginated; `doc_type`, `source`, `q`, `limit`, `offset` |
+| `GET /api/corpus/sources` | registry with authority tier, licence, crawl policy, live counts |
+| `GET /api/corpus/findings` | recent **source analyses** (v1 naming, kept for compatibility) |
+
+---
+
+## Intelligence *(Sprint 3)*
+
+### `GET /api/intelligence/summary`
+Counts, composition by type, decision-provider status, and the closed
+vocabularies (finding types, entity types, predicates).
+
+### `GET /api/intelligence/findings`
+`finding_type`, `entity_id`, `q`, `limit`, `offset`.
+
+Each item carries its document, URL, source, authority tier and entities — a
+finding is never returned without its provenance.
+
+### `GET /api/intelligence/findings/{finding_id}`
+**The "why does the system believe this?" endpoint.** One call returns:
+
+```
+statement, finding_type, confidence, event_date
+document_id, title, url, publisher, published_date, licence, retrieved_at
+source_name, authority_tier, base_url
+extraction_method, extraction_model
+entities[]         canonical name, type, role
+locations[]        admin levels + extraction_method
+corroborating[]    other findings with the same statement_key, named by source
+contradictions[]   kind + detail, both findings preserved
+decisions[]        what the decision layer concluded about this document
+```
+
+`404` on an unknown id.
+
+### `GET /api/intelligence/entities`
+`entity_type`, `q`, `limit`. Includes every known alias and a finding count.
+
+### `GET /api/intelligence/relationships`
+Typed edges with `evidence_documents` and `evidence_findings`. **An edge with no
+evidence is never returned** — it cannot exist.
+
+### `GET /api/intelligence/corroboration`
+Computed **deterministically on read**, not cached: the support behind a claim
+is a function of what is currently stored, and a stale corroboration count is
+worse than none.
+
+```json
+{ "total_findings": 5, "independently_corroborated": 0,
+  "multi_source": 0, "single_source": 5,
+  "groups": [ { "status": "...", "supporting_source_count": 2,
+                "supporting_source_names": ["UGC", "The Hindu"],
+                "syndicated": false, "document_ids": [1, 2] } ] }
+```
+
+Statuses: `single_source`, `multi_source` (several documents, **not**
+independent — same source or identical text), `independently_corroborated`
+(distinct sources, distinct text), `contradicted`.
+
+> **Three sources are not truth.** One press release can appear on twenty sites.
+> `supporting_source_count` counts **distinct sources**, `syndicated` flags
+> shared content hashes, and source names are always returned so a reader can
+> judge independence themselves.
+
+### `GET /api/intelligence/decisions`
+Provider, mechanism, thresholds, observed route counts, mean latency.
+
+Includes an explicit `jev` block reporting `implemented: false` — Jev is a
+hosted API and this project does not call it.
+
+---
+
+## Errors
+
+`503` with an actionable message when the database is unreachable
+(*"Start it with `docker compose up -d`"*), `429` on concurrent runs, `404` on
+unknown ids, `400`/`422` on invalid input.
