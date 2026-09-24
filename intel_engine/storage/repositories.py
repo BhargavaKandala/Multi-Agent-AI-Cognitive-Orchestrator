@@ -24,7 +24,7 @@ from sqlalchemy import func, insert, select, update
 from sqlalchemy.dialects.postgresql import insert as pg_insert
 
 from .db import engine
-from .models import briefs, chunks, documents, findings, runs
+from .models import briefs, chunks, documents, findings, runs, sources
 
 # Columns `recent_documents` returns, in v1's order. The offline-fallback path in
 # api.py builds a ProcessedArticle from exactly these keys.
@@ -150,6 +150,125 @@ def stats() -> dict:
             "chunks": conn.execute(
                 select(func.count()).select_from(chunks)).scalar_one(),
         }
+
+
+# --- new in Sprint 2: the ingestion path -----------------------------------
+#
+# Kept SEPARATE from `upsert_document` on purpose. That function serves the
+# query-driven engine path and its signature is frozen by the Sprint 1 contract.
+# Ingestion needs source attribution, doc_type, licence and a parsed date, so it
+# gets its own entry point rather than growing optional parameters onto the old one.
+
+def upsert_source(*, name: str, doc_type: str, authority_tier: int,
+                  base_url: str | None = None, licence: str | None = None,
+                  crawl_policy: str | None = None) -> int:
+    """Register (or refresh) a source. Returns its source_id."""
+    stmt = pg_insert(sources).values(
+        name=name, doc_type=doc_type, authority_tier=authority_tier,
+        base_url=base_url, licence=licence, crawl_policy=crawl_policy,
+    ).on_conflict_do_update(
+        index_elements=[sources.c.name],
+        set_={"doc_type": doc_type, "authority_tier": authority_tier,
+              "base_url": base_url, "licence": licence,
+              "crawl_policy": crawl_policy},
+    ).returning(sources.c.source_id)
+    with engine().begin() as conn:
+        return conn.execute(stmt).scalar_one()
+
+
+def source_ids() -> dict[str, int]:
+    with engine().connect() as conn:
+        return dict(conn.execute(select(sources.c.name, sources.c.source_id)).all())
+
+
+def content_hash_exists(content_hash: str, *, exclude_uid: str | None = None) -> bool:
+    """Has this exact body already been stored under a DIFFERENT url?
+
+    Cross-source duplicate detection: one government release syndicated to three
+    outlets is one piece of evidence, and counting it three times would inflate
+    every corroboration statistic the platform later reports.
+    """
+    if not content_hash:
+        return False
+    stmt = select(documents.c.doc_uid).where(documents.c.content_hash == content_hash)
+    if exclude_uid:
+        stmt = stmt.where(documents.c.doc_uid != exclude_uid)
+    with engine().connect() as conn:
+        return conn.execute(stmt.limit(1)).scalar_one_or_none() is not None
+
+
+def ingest_document(raw, *, source_id: int | None = None) -> tuple[str, bool]:
+    """Persist one RawDocument. Returns (doc_uid, was_new).
+
+    `was_new` is what makes a sweep's report honest: "ingested 40, 6 new" is
+    useful, "ingested 40" on the fortieth identical sweep is not.
+    """
+    uid = doc_id_for(raw.url, raw.title)
+    chash = _content_hash(raw.content)
+    with engine().begin() as conn:
+        existed = conn.execute(
+            select(documents.c.document_id).where(documents.c.doc_uid == uid)
+        ).scalar_one_or_none() is not None
+        conn.execute(
+            pg_insert(documents).values(
+                doc_uid=uid, source_id=source_id, publisher=raw.publisher or None,
+                url=raw.url, title=raw.title, doc_type=raw.doc_type,
+                published_at=raw.published_at or None,
+                published_date=raw.published_date,
+                retrieved_at=_now(), content=raw.content, content_hash=chash,
+                image_url=raw.image_url, licence=raw.licence,
+            ).on_conflict_do_update(
+                index_elements=[documents.c.doc_uid],
+                set_={
+                    "content": raw.content,
+                    "content_hash": chash,
+                    "retrieved_at": _now(),
+                    "published_date": func.coalesce(
+                        pg_insert(documents).excluded.published_date,
+                        documents.c.published_date),
+                    "source_id": func.coalesce(
+                        pg_insert(documents).excluded.source_id,
+                        documents.c.source_id),
+                    "doc_type": func.coalesce(
+                        pg_insert(documents).excluded.doc_type,
+                        documents.c.doc_type),
+                    "image_url": func.coalesce(
+                        pg_insert(documents).excluded.image_url,
+                        documents.c.image_url),
+                },
+            )
+        )
+    return uid, not existed
+
+
+def corpus_stats() -> dict:
+    """Corpus composition — what the dashboard shows growing over time."""
+    with engine().connect() as conn:
+        by_type = dict(conn.execute(
+            select(documents.c.doc_type, func.count())
+            .group_by(documents.c.doc_type)
+            .order_by(func.count().desc())).all())
+        by_source = dict(conn.execute(
+            select(sources.c.name, func.count(documents.c.document_id))
+            .select_from(sources.outerjoin(
+                documents, documents.c.source_id == sources.c.source_id))
+            .group_by(sources.c.name)
+            .order_by(func.count(documents.c.document_id).desc())).all())
+        total = conn.execute(select(func.count()).select_from(documents)).scalar_one()
+        dated = conn.execute(
+            select(func.count()).select_from(documents)
+            .where(documents.c.published_date.isnot(None))).scalar_one()
+        span = conn.execute(select(
+            func.min(documents.c.published_date),
+            func.max(documents.c.published_date))).one()
+    return {
+        "total": total,
+        "by_doc_type": {k or "unknown": v for k, v in by_type.items()},
+        "by_source": by_source,
+        "with_parsed_date": dated,
+        "date_span": [str(span[0]) if span[0] else None,
+                      str(span[1]) if span[1] else None],
+    }
 
 
 # --- new in Sprint 1 (additive; nothing above depends on these) ------------

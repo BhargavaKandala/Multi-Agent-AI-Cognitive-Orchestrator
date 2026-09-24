@@ -35,6 +35,7 @@ import vision
 # functions with identical signatures, so this alias is the entire change
 # required above the storage layer — which is the point of the sprint.
 import storage as store
+import scheduler
 
 # How many extra candidates to retrieve beyond `count` so the relevance gate has
 # room to drop off-topic sources and still deliver `count` on-topic ones.
@@ -410,6 +411,11 @@ def _warm_up_on_start():
     best-effort — if Ollama isn't up yet the model just loads on first use.
     """
     threading.Thread(target=warm_up, daemon=True).start()
+    # Scheduled domain ingestion. Off unless INGEST_SCHEDULE_ENABLED=1, because a
+    # sweep firing mid-demo would compete with local inference for the same CPU.
+    if scheduler.start():
+        print("[ingest] scheduled sweeps every "
+              f"{scheduler.INTERVAL_MINUTES} min")
 
 
 @app.get("/api/health", tags=["system"])
@@ -420,8 +426,14 @@ def health():
     # /api/health is the first thing anyone checks, and it should say so plainly.
     db = store.healthcheck()
     dataset = store.stats() if db.get("connected") else {"documents": 0, "findings": 0}
-    return {"status": "online", "models": active_models(),
-            "dataset": dataset, "database": db}
+    payload = {"status": "online", "models": active_models(),
+               "dataset": dataset, "database": db}
+    if db.get("connected"):
+        # Sprint 2: corpus composition and whether ingestion is actually running.
+        # Both additive — the v1 console reads `models` and `dataset` only.
+        payload["corpus"] = store.corpus_stats()
+        payload["ingestion"] = scheduler.status()
+    return payload
 
 
 @app.post("/api/run", tags=["engine"], status_code=202)

@@ -68,6 +68,84 @@ Future work attaches at these three seams and nowhere else.
 ## 7. Change Log
 Every structural edit is recorded here. Newest first.
 
+### v2 Sprint 2 — 2026-09-23 · Multi-source domain ingestion (branch `v2-platform`)
+Query-driven retrieval becomes a scheduled, multi-connector sweep over one fixed
+domain (`domain.py` — Educational Policy in India). Ingestion calls **no language
+model**: it runs continuously, must stay cheap, and a bad model day must not be
+able to corrupt the corpus.
+
+- **`connectors/` package** behind one interface, `fetch(since, limit) -> RawDocument`.
+  `active_connectors()` returns only those actually able to contribute, so a
+  connector lacking a key or a seed list excludes itself instead of reporting
+  zero every sweep. **`ingest.py`** orchestrates normalise → validate → dedupe →
+  persist; **`scheduler.py`** runs it on an interval (OFF by default — a sweep
+  firing mid-demo would compete with local inference for the same cores).
+
+- **PIB was removed, not quietly swapped.** Evidence: pib.gov.in serves no
+  robots.txt, and its edge appliance returns 403 site-wide to any User-Agent
+  containing `bot`, `crawler`, `spider` or a `+http` contact URL — while serving
+  200 to an absent UA, a browser UA, or `python-requests/2.32`. The block
+  triggers on **honest self-identification specifically**; the only way through
+  is to conceal that the client is automated, which is circumvention rather than
+  engineering. The same rule blocks education.gov.in, dsel, dohe and india.gov.in.
+  Replaced by **UGC** (statutory regulator, tier 1) and **AISHE** (official
+  statistics, tier 2), both of which serve our honest User-Agent.
+
+- **No guessed URLs.** The first attempt hardcoded five plausible National
+  Education Policy PDF paths; all five 404'd. Documents are now **discovered**
+  from listing pages the institution itself maintains (`discover_links`,
+  same-host only, navigation filtered), then fed through the PDF pipeline.
+
+- **A script-aware prose test — a real defect fixed.** v1's validator required a
+  Latin sentence pattern (`[.!?]\s+[A-Z]`) *and* counted letters with
+  `str.isalpha()`. Devanagari, Gujarati and Bengali write vowels as combining
+  marks in Unicode categories Mn/Mc, for which `isalpha()` is False: a measured
+  Hindi sample was 41 marks in 129 characters, dragging the "mostly letters"
+  ratio to 0.667 and failing a 0.75 threshold. The validator was therefore
+  **silently rejecting every Indian-language government source** — exactly the
+  primary material this domain depends on. Now script-aware, verified in both
+  directions.
+
+- **trafilatura adopted, then removed mid-sprint.** It measured clearly better
+  (16,996 chars from a government page where the old extractor got 1,400) and was
+  adopted on that evidence. Hours later Smart App Control blocked its compiled
+  `lxml` dependency — *"DLL load failed while importing _elementpath: An
+  Application Control policy has blocked this file"* — after it had imported
+  cleanly the same day. A dependency that can be revoked under you is not one
+  this project can carry. The replacement is a stdlib extractor (strip chrome →
+  prefer `<article>`/`<main>` → block-level text → prose gate) which measured
+  **better** on the pages actually in use: AISHE 1,404 chars vs 782, UGC home
+  2,366 vs 0. The failure was survivable only because `extract_text` already
+  degraded rather than raised.
+
+- **Schema (migration 0002):** `documents.published_date` (parsed — v1 stored only
+  an opaque string, making every time-based question unanswerable),
+  `documents.licence` (per-document: one source spans publishers), and an index on
+  `content_hash` for cross-source duplicate detection. Deliberately not UNIQUE —
+  syndicated copies of one release share a hash, which is a fact to record.
+
+- **Separate ingestion entry point.** `ingest_document()` is new; `upsert_document()`
+  keeps its frozen Sprint 1 signature for the query-driven engine path. Two
+  callers, two contracts, no optional parameters bolted onto the old one.
+
+- **Verified — Definition of Done met.** One sweep, four heterogeneous types from
+  four institutions over three transports:
+
+  | Source | Type | Transport | Sample document | Chars |
+  |---|---|---|---|---|
+  | UGC | `gov_notice` | discovered PDF | UGC Certificate circular | 1,572 |
+  | AISHE | `gov_page` | HTML scrape | AISHE homepage | 1,404 |
+  | OpenAlex | `paper` | JSON API | SAKSHAM Model (DOI) | 2,780 |
+  | News aggregate | `news` | RSS + full text | MP approves ₹36,006 cr for Samagra Shiksha | 1,400 |
+
+  67/67 Sprint 2 checks, 31/31 Sprint 1 (no regression). Of three real UGC PDFs,
+  two extracted cleanly and the third — an image-only scan — was correctly
+  rejected rather than stored empty.
+
+- **Known limits, stated:** `data.gov.in` needs a free API key and self-excludes
+  without one; NIC-hosted government sites remain unreachable under honest
+  identification; AISHE and UGC publish no robots.txt (absence, not permission).
+
 ### v2 Sprint 1 — 2026-09-16 · PostgreSQL + PostGIS persistence (branch `v2-platform`)
 First sprint of the platform evolution (see `docs/ARCHITECTURE_EVOLUTION.md`).
 Storage engine swapped underneath the application with **no behaviour change above it**.

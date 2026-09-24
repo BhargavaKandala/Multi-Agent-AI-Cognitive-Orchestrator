@@ -18,7 +18,7 @@ foreign keys later.
 """
 
 from sqlalchemy import (
-    BigInteger, Column, DateTime, ForeignKey, Index, Integer, MetaData,
+    BigInteger, Column, Date, DateTime, ForeignKey, Index, Integer, MetaData,
     Numeric, String, Table, Text, UniqueConstraint, func,
 )
 from sqlalchemy.dialects.postgresql import JSONB
@@ -71,9 +71,13 @@ documents = Table(
     Column("url", Text),
     Column("title", Text),
     Column("doc_type", Text),           # news | gov_page | gov_report | paper | dataset
-    Column("published_at", Text),       # kept as text: upstream formats are wildly
-                                        # inconsistent and v1 never parsed them.
-                                        # Sprint 2 adds a parsed published_date.
+    Column("published_at", Text),       # verbatim, as the upstream reported it
+    # Sprint 2: the parsed form. Both are kept — the string for fidelity (upstream
+    # formats are wildly inconsistent and some are unparseable), the date so that
+    # "documents from the last 12 months" is answerable at all. v1 stored only the
+    # string, which made every time-based question impossible.
+    Column("published_date", Date),
+    Column("licence", Text),            # per-document: one source can mix licences
     Column("retrieved_at", DateTime(timezone=True), nullable=False,
            server_default=func.now()),
     Column("content", Text),
@@ -82,6 +86,11 @@ documents = Table(
     Column("first_query", Text),         # the query that first surfaced this document
     Index("ix_documents_retrieved_at", "retrieved_at"),
     Index("ix_documents_doc_type", "doc_type"),
+    Index("ix_documents_published_date", "published_date"),
+    # Content-level dedupe: the same release syndicated to three outlets has
+    # three URLs and one hash. Not UNIQUE — two documents legitimately sharing a
+    # hash is information the ingester records, not an error it rejects.
+    Index("ix_documents_content_hash", "content_hash"),
 )
 
 

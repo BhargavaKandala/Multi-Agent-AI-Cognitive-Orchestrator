@@ -14,13 +14,18 @@ Nothing outside this package should import `models` or build its own SQL.
 
 from .db import DATABASE_URL, dispose, engine, explain_db_error, healthcheck
 from .repositories import (
+    content_hash_exists,
+    corpus_stats,
     doc_id_for,
     finish_run,
+    ingest_document,
     recent_documents,
     save_brief,
     save_finding,
+    source_ids,
     stats,
     upsert_document,
+    upsert_source,
 )
 
 __all__ = [
@@ -28,6 +33,9 @@ __all__ = [
     "doc_id_for", "upsert_document", "save_finding", "recent_documents", "stats",
     # new in Sprint 1
     "finish_run", "save_brief",
+    # new in Sprint 2 — the ingestion path
+    "upsert_source", "source_ids", "ingest_document", "content_hash_exists",
+    "corpus_stats",
     # infrastructure
     "engine", "dispose", "healthcheck", "explain_db_error", "DATABASE_URL",
 ]

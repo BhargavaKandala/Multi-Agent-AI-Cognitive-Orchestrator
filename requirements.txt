@@ -26,3 +26,17 @@ uvicorn[standard]==0.51.0
 SQLAlchemy==2.0.54
 alembic==1.20.0
 psycopg[binary]==3.3.6
+
+# --- Multi-source ingestion (v2 Sprint 2) ---
+# All pure-Python. Verified importable under Windows Smart App Control.
+feedparser==6.0.14
+pypdf==6.19.0
+APScheduler==3.11.3
+#
+# NOT trafilatura. It is measurably good at boilerplate removal and was adopted
+# mid-sprint, then removed: it requires lxml, whose compiled extension SAC
+# blocked on the development machine *after* it had imported cleanly the same
+# day ("DLL load failed while importing _elementpath: An Application Control
+# policy has blocked this file"). The stdlib extractor in connectors/base.py
+# replaced it and measured BETTER on the real pages in use (AISHE 1,404 chars
+# vs 782; UGC home 2,366 vs 0).
