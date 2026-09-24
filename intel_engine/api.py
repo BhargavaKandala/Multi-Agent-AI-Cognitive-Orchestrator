@@ -36,6 +36,8 @@ import vision
 # required above the storage layer — which is the point of the sprint.
 import storage as store
 import scheduler
+import domain
+import connectors
 
 # How many extra candidates to retrieve beyond `count` so the relevance gate has
 # room to drop off-topic sources and still deliver `count` on-topic ones.
@@ -426,7 +428,8 @@ def health():
     # /api/health is the first thing anyone checks, and it should say so plainly.
     db = store.healthcheck()
     dataset = store.stats() if db.get("connected") else {"documents": 0, "findings": 0}
-    payload = {"status": "online", "models": active_models(),
+    payload = {"status": "online", "version": app.version,
+               "domain_name": domain.DOMAIN_NAME, "models": active_models(),
                "dataset": dataset, "database": db}
     if db.get("connected"):
         # Sprint 2: corpus composition and whether ingestion is actually running.
@@ -498,6 +501,59 @@ def get_run(run_id: str):
         # after this lock is released, and the worker thread appends to that list as
         # each source finishes — sharing it risks serialising a list mid-mutation.
         return {**run, "articles": list(run["articles"])}
+
+
+# ---------------------------------------------------------------------------
+# Corpus read models (v2 Sprint 2) — everything the dashboard renders.
+#
+# Read-only, backed entirely by the database. No endpoint here synthesises a
+# figure the corpus cannot account for: if the platform has not ingested it,
+# the response says so and the UI shows an empty state.
+# ---------------------------------------------------------------------------
+
+def _require_db() -> None:
+    health = store.healthcheck()
+    if not health.get("connected"):
+        raise HTTPException(status_code=503, detail=health.get("error",
+                                                              "Database unavailable."))
+
+
+@app.get("/api/corpus/summary", tags=["corpus"])
+def corpus_summary():
+    """Composition, growth and ingestion state in one call."""
+    _require_db()
+    return {
+        "domain": domain.DOMAIN_NAME,
+        "corpus": store.corpus_stats(),
+        "dataset": store.stats(),
+        "activity": store.ingestion_activity(days=30),
+        "ingestion": scheduler.status(),
+    }
+
+
+@app.get("/api/corpus/documents", tags=["corpus"])
+def corpus_documents(doc_type: str | None = None, source: str | None = None,
+                     q: str | None = None, limit: int = 50, offset: int = 0):
+    """Paginated document listing, filterable by type, source and title."""
+    _require_db()
+    return store.list_documents(doc_type=doc_type, source=source, query=q,
+                                limit=max(1, min(limit, 200)),
+                                offset=max(0, offset))
+
+
+@app.get("/api/corpus/sources", tags=["corpus"])
+def corpus_sources():
+    """The source registry: authority tier, licence, crawl policy, live counts."""
+    _require_db()
+    return {"sources": store.list_sources(),
+            "declared": connectors.all_connector_specs()}
+
+
+@app.get("/api/corpus/findings", tags=["corpus"])
+def corpus_findings(limit: int = 12):
+    """Most recent analysed findings, joined to their source document."""
+    _require_db()
+    return {"findings": store.recent_findings(limit=max(1, min(limit, 100)))}
 
 
 @app.get("/", include_in_schema=False)

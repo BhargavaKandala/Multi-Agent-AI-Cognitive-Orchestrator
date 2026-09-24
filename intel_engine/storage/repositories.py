@@ -241,6 +241,109 @@ def ingest_document(raw, *, source_id: int | None = None) -> tuple[str, bool]:
     return uid, not existed
 
 
+def list_documents(*, doc_type: str | None = None, source: str | None = None,
+                   query: str | None = None, limit: int = 50,
+                   offset: int = 0) -> dict:
+    """Paginated document listing for the corpus explorer.
+
+    Returns rows plus the total matching count, because a table that cannot say
+    "showing 50 of 312" is guessing at its own scale.
+    """
+    joined = documents.outerjoin(sources, documents.c.source_id == sources.c.source_id)
+    filters = []
+    if doc_type:
+        filters.append(documents.c.doc_type == doc_type)
+    if source:
+        filters.append(sources.c.name == source)
+    if query:
+        like = f"%{query.strip()}%"
+        filters.append(documents.c.title.ilike(like))
+
+    base = select(
+        documents.c.doc_uid, documents.c.title, documents.c.url,
+        documents.c.doc_type, documents.c.publisher, documents.c.published_date,
+        documents.c.retrieved_at, documents.c.licence, documents.c.image_url,
+        func.length(documents.c.content).label("chars"),
+        sources.c.name.label("source_name"),
+        sources.c.authority_tier,
+    ).select_from(joined)
+    if filters:
+        base = base.where(*filters)
+
+    count_stmt = select(func.count()).select_from(joined)
+    if filters:
+        count_stmt = count_stmt.where(*filters)
+
+    stmt = base.order_by(documents.c.retrieved_at.desc()).limit(limit).offset(offset)
+    with engine().connect() as conn:
+        rows = conn.execute(stmt).mappings().all()
+        total = conn.execute(count_stmt).scalar_one()
+    return {
+        "total": total, "limit": limit, "offset": offset,
+        "items": [
+            {**dict(r),
+             "retrieved_at": r["retrieved_at"].isoformat() if r["retrieved_at"] else None,
+             "published_date": str(r["published_date"]) if r["published_date"] else None}
+            for r in rows
+        ],
+    }
+
+
+def list_sources() -> list[dict]:
+    """The source registry with live document counts — the platform's provenance
+    ledger, and the honest answer to 'where does this corpus come from?'."""
+    stmt = (
+        select(sources.c.name, sources.c.doc_type, sources.c.authority_tier,
+               sources.c.base_url, sources.c.licence, sources.c.crawl_policy,
+               func.count(documents.c.document_id).label("documents"),
+               func.max(documents.c.retrieved_at).label("last_ingested"))
+        .select_from(sources.outerjoin(
+            documents, documents.c.source_id == sources.c.source_id))
+        .group_by(sources.c.name, sources.c.doc_type, sources.c.authority_tier,
+                  sources.c.base_url, sources.c.licence, sources.c.crawl_policy)
+        .order_by(sources.c.authority_tier, sources.c.name)
+    )
+    with engine().connect() as conn:
+        return [
+            {**dict(r),
+             "last_ingested": r["last_ingested"].isoformat() if r["last_ingested"] else None}
+            for r in conn.execute(stmt).mappings().all()
+        ]
+
+
+def recent_findings(limit: int = 12) -> list[dict]:
+    """Latest analysed findings, joined to the document they came from."""
+    stmt = (
+        select(findings.c.finding_id, findings.c.run_id, findings.c.brief,
+               findings.c.notes, findings.c.model, findings.c.created_at,
+               documents.c.title, documents.c.url, documents.c.doc_type,
+               documents.c.doc_uid)
+        .select_from(findings.join(
+            documents, findings.c.document_id == documents.c.document_id))
+        .order_by(findings.c.created_at.desc()).limit(limit)
+    )
+    with engine().connect() as conn:
+        return [
+            {**dict(r),
+             "created_at": r["created_at"].isoformat() if r["created_at"] else None}
+            for r in conn.execute(stmt).mappings().all()
+        ]
+
+
+def ingestion_activity(days: int = 30) -> list[dict]:
+    """Documents retrieved per day — the corpus growth series.
+
+    Only days with activity are returned; the client fills the gaps. Inventing
+    zero-rows here would be the server asserting something it did not observe.
+    """
+    day = func.date_trunc("day", documents.c.retrieved_at).label("day")
+    stmt = (select(day, func.count().label("count"))
+            .group_by(day).order_by(day.desc()).limit(days))
+    with engine().connect() as conn:
+        return [{"day": r["day"].date().isoformat(), "count": r["count"]}
+                for r in conn.execute(stmt).mappings().all()][::-1]
+
+
 def corpus_stats() -> dict:
     """Corpus composition — what the dashboard shows growing over time."""
     with engine().connect() as conn:

@@ -3,69 +3,85 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>Autonomous Research Engine</title>
+<title>Research Intelligence Platform</title>
+<meta name="description" content="Domain research-intelligence platform: continuous multi-source ingestion with traceable, cited analysis.">
 <link rel="stylesheet" href="/static/styles.css">
 </head>
 <body>
-<div class="wrap">
 
-  <header>
-    <h1>Autonomous Research Engine</h1>
-    <div class="sub">Autonomous Information Retrieval &amp; Progressive Analysis</div>
-    <div class="badges">
-      <span class="badge"><span class="dot" id="dot"></span><span id="prov">connecting…</span></span>
-      <span class="badge">Steps 1&ndash;2 &middot; <b>Deterministic Pipeline</b></span>
-      <span class="badge">Steps 3&ndash;4 &middot; <b>LangGraph Cognition</b></span>
-      <span class="badge">v<b>1.0.2</b></span>
-      <span class="badge"><b>Local-first</b> · llama3</span>
-      <span class="badge"><b>Grounded</b> vs synthesis</span>
-      <span class="badge"><b>Relevance</b>-gated</span>
-      <span class="badge"><b>Self</b>-critiquing</span>
-      <span class="badge"><b>Cross-source</b> · cited</span>
-      <span class="badge"><b>Multimodal</b> · reads images</span>
-      <span class="badge"><b>Evidence</b> map · computed</span>
-    </div>
-    <!-- The local model stack (SLM / LLM / VLM per role), filled from /api/health.
-         Collapsed by default — it is supporting evidence, not the headline. -->
-    <details id="roster"></details>
-  </header>
+<!-- The shell is static; every view below renders into #view. Keeping the
+     chrome out of the render path means navigation never repaints the frame. -->
+<div class="shell">
 
-  <div class="controls">
-    <div class="field">
-      <label for="q">Research Directive</label>
-      <!-- The text box where you type your question. app.js reads this box's
-           value ($("q").value) and sends it to the server. -->
-      <input id="q" value="CJP protest in India and the next steps of protestors and government" maxlength="300"
-             placeholder="Ask in plain language — the engine works out what to search">
+  <aside class="sidebar">
+    <div class="brand">
+      <div class="brand-mark">Research Intelligence</div>
+      <div class="brand-name">Domain Platform</div>
+      <div class="brand-domain" id="brand-domain">&nbsp;</div>
     </div>
-    <div>
-      <label for="n">Sources</label>
-      <!-- How many news sources to analyse (1-5). -->
-      <select id="n">
-        <option>1</option><option selected>2</option><option>3</option>
-        <option>4</option><option>5</option>
-      </select>
+
+    <nav class="nav" id="nav" aria-label="Sections">
+      <div class="nav-label">Corpus</div>
+      <a class="nav-item" href="#/overview" data-route="overview">
+        <span class="dot"></span>Overview
+        <span class="nav-count" id="count-docs"></span>
+      </a>
+      <a class="nav-item" href="#/corpus" data-route="corpus">
+        <span class="dot"></span>Documents
+      </a>
+      <a class="nav-item" href="#/sources" data-route="sources">
+        <span class="dot"></span>Sources
+        <span class="nav-count" id="count-sources"></span>
+      </a>
+
+      <div class="nav-label">Analysis</div>
+      <a class="nav-item" href="#/research" data-route="research">
+        <span class="dot"></span>Research console
+      </a>
+      <a class="nav-item" href="#/findings" data-route="findings">
+        <span class="dot"></span>Findings
+        <span class="nav-count" id="count-findings"></span>
+      </a>
+
+      <div class="nav-label">Geography</div>
+      <a class="nav-item" href="#/geography" data-route="geography">
+        <span class="dot"></span>Regions
+      </a>
+    </nav>
+
+    <div class="sidebar-foot">
+      <span class="status-dot" id="db-dot"></span>
+      <span id="db-text">connecting…</span>
     </div>
-    <!-- Clicking this triggers app.js, which sends everything to the server. -->
-    <button id="go">Run Engine</button>
+  </aside>
+
+  <div class="main">
+    <header class="topbar">
+      <div class="search">
+        <span class="search-icon" aria-hidden="true">
+          <svg width="14" height="14" viewBox="0 0 16 16" fill="none"
+               stroke="currentColor" stroke-width="1.6">
+            <circle cx="7" cy="7" r="4.5"/><path d="M10.5 10.5L14 14"/>
+          </svg>
+        </span>
+        <input id="q-global" type="search" placeholder="Search document titles…"
+               aria-label="Search the corpus">
+      </div>
+      <div class="topbar-actions">
+        <button class="btn btn-sm btn-ghost" id="theme-toggle"
+                title="Switch colour theme" aria-label="Switch colour theme">Theme</button>
+        <a class="btn btn-sm btn-ghost" href="/docs" target="_blank" rel="noopener">API</a>
+      </div>
+    </header>
+
+    <main class="content" id="view" tabindex="-1">
+      <!-- views render here -->
+    </main>
   </div>
-
-  <div class="status" id="status"></div>   <!-- the "understanding… / searching… / done" line -->
-  <div id="plan"></div>                     <!-- shows what the engine understood + is searching for -->
-  <div id="screen"></div>                   <!-- relevance gate: which sources were kept vs dropped -->
-  <div id="timeline"></div>                 <!-- corpus-level source timeline (inline SVG) -->
-  <div id="synthesis"></div>                <!-- consolidated cross-source brief with [Source N] citations -->
-  <div id="evidence"></div>                 <!-- actors × sources: who is corroborated, computed from the notes -->
-  <div id="out"></div>                      <!-- the result cards get added here, one per source -->
-
-  <footer>
-    Deterministic retrieval &rarr; cognitive orchestration &rarr; strategic brief
-    &nbsp;&middot;&nbsp; <a href="/docs">API documentation</a>
-  </footer>
 </div>
 
-<!-- The behaviour: this file sends your question to the server and renders
-     the results. It is the browser-side half of "how the UI talks to the LLM". -->
+<script src="/static/ui.js"></script>
+<script src="/static/views.js"></script>
 <script src="/static/app.js"></script>
 </body>
 </html>

@@ -19,7 +19,11 @@ from .repositories import (
     doc_id_for,
     finish_run,
     ingest_document,
+    ingestion_activity,
+    list_documents,
+    list_sources,
     recent_documents,
+    recent_findings,
     save_brief,
     save_finding,
     source_ids,
@@ -36,6 +40,8 @@ __all__ = [
     # new in Sprint 2 — the ingestion path
     "upsert_source", "source_ids", "ingest_document", "content_hash_exists",
     "corpus_stats",
+    # read models for the dashboard
+    "list_documents", "list_sources", "recent_findings", "ingestion_activity",
     # infrastructure
     "engine", "dispose", "healthcheck", "explain_db_error", "DATABASE_URL",
 ]
