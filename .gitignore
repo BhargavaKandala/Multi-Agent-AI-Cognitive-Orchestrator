@@ -48,3 +48,8 @@ briefs/
 # Local knowledge store (the accumulating dataset — machine-local, not committed)
 intel_engine/data/
 *.db
+
+# Personal working notes — kept alongside the project on disk, deliberately
+# not part of its history. Was tracked briefly in e1d7a2d by an over-broad
+# `git add -A`; untracked again without touching the file.
+My_Learning_Q/
