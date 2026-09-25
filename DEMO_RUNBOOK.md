@@ -305,7 +305,7 @@ reasoning and produces near-worthless findings. A minimum-length guard at the
 enrichment boundary is a small change; the metadata to find the cases now
 exists.
 
-### 3.3 Hybrid retrieval — **built (Sprint 4)**, RAG still to come
+### 3.3 Retrieval and RAG — **built (Sprints 4-5)**
 
 Documents are now chunked, embedded locally with `nomic-embed-cpu`
 (768-dimensional), and searchable at `GET /api/search`. Ranking is hybrid:
@@ -317,11 +317,29 @@ sharing almost no vocabulary with either — but judge it properly only once §3
 and §3.2 are done. **It can only index text that was kept**, so the 2,000-char
 cap limits it directly: most documents produce a single chunk.
 
-Still to come (Sprint 5): feeding retrieved chunks back into the answer, so the
-model reasons over the corpus rather than only over the current run's articles.
-That is what RAG actually means, and the retrieval half is now in place.
+**Sprint 5 closed the loop.** `POST /api/ask` now answers *from the corpus* —
+in about **40-60 seconds**, against roughly **8 minutes** for a full run. This is
+the strongest thing to show in a demo: everything the system has ever read
+becomes answerable immediately, and it did not have to go back to the web.
 
-Index with `python -m index_corpus --limit 50`.
+Two demo-worthy behaviours, both verified:
+
+```
+"Which bodies regulate higher education in India?"
+  -> UGC [1] and the Department of Higher Education [2]
+  -> both citations resolve to real government URLs, zero invalid
+
+"What was the rainfall in Chennai in March 1997?"
+  -> refused: true, zero citations
+  -> it says the passages do not cover it, rather than inventing an answer
+```
+
+The second one is the more important demo. **Citations are validated in code**:
+if the model emits `[7]` when six passages were supplied, that number is
+fabricated provenance and appears in `invalid_citations` instead of being
+rendered as though it resolved.
+
+Index with `python -m index_corpus --limit 50`, then ask.
 
 ### 3.4 Tune routing thresholds against recorded outcomes
 

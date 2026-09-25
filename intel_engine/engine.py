@@ -247,6 +247,16 @@ def _reason_invoke(prompt):
         return fallback.invoke(prompt)
 
 
+def reason(prompt: str):
+    """Public entry to the reasoning model, for callers outside the graph.
+
+    Sprint 5's RAG path needs the reasoner without entering the per-article
+    LangGraph cycle. Exposed rather than letting another module reach into
+    `_reason_invoke`, so the local-then-hosted fallback stays in one place.
+    """
+    return _reason_invoke(prompt)
+
+
 # Node 0: the vision pass — read the article's lead image before reasoning about
 # the article. It runs FIRST so everything downstream (research notes, brief,
 # critic) sees the picture as evidence alongside the text. Skipped silently when

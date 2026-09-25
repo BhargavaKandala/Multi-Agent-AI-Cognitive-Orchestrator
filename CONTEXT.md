@@ -68,6 +68,45 @@ Future work attaches at these three seams and nowhere else.
 ## 7. Change Log
 Every structural edit is recorded here. Newest first.
 
+### v2 Sprints 4-5 — 2026-09-25 · Semantic retrieval and RAG (migration `0005`)
+
+**Sprint 4 — the index.** Documents are chunked deterministically (no model:
+re-chunking must produce identical uids or every earlier embedding silently
+stops matching its text), embedded locally, and searchable at `GET /api/search`
+with hybrid semantic + lexical ranking.
+
+Two blockers, both resolved on measurement:
+
+* `nomic-embed-text` **crashed the Ollama runner** — `0xc0000409`, stack buffer
+  overrun, on both embedding endpoints. Same failure class as this machine's
+  broken GPU runner, and it was the one model here not CPU-pinned.
+  `nomic-embed-cpu` fixes it: 768-dim vectors in ~2s.
+* **ChromaDB deferred, not rejected.** Tested in an isolated venv so the working
+  one was never at risk: it installs and works under Smart App Control. But it
+  adds 51 packages (10 compiled) and bumps 19 existing ones — including
+  pydantic, pydantic_core, uvicorn and anyio, the FastAPI stack this service
+  runs on. The vector therefore lives in Postgres, which is what `chunk_uid` was
+  designed for since Sprint 1. At 54 chunks, brute-force cosine is milliseconds.
+
+**Sprint 5 — the answer.** `POST /api/ask` answers from the accumulated corpus
+in ~40-60s, against ~8 minutes for a full run. Three rules enforced in CODE
+rather than requested in a prompt: the model answers only from supplied
+passages; **citations are validated against them** (a fabricated `[7]` when six
+were supplied is reported in `invalid_citations`, never rendered as resolved);
+and refusal is a legitimate answer.
+
+Verified end to end: "Which bodies regulate higher education in India?" → UGC
+and AISHE, both citations resolving to real government URLs, zero invalid.
+"What was the rainfall in Chennai in March 1997?" → `refused: true`, zero
+citations, no invention.
+
+**Found while indexing:** `FULLTEXT_CHARS` caps stored document text at 2,000
+characters (longest in the corpus: 2,780). Set for reasoning speed, it now
+silently caps retrieval too — most documents yield a single chunk. Left
+unchanged for demo predictability; documented as the cheapest quality lever.
+
+Suites: 31/31, 67/67, 77/77, and 38 → **66/66** for Sprints 4+5.
+
 ### v2 Sprint 3 addendum — 2026-09-25 · Measurement substrate (migration `0004`)
 Answering "how do I know this is getting better?" required first admitting that
 the system could not answer it.

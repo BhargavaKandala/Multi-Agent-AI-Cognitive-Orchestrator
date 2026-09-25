@@ -130,7 +130,40 @@ hosted API and this project does not call it.
 
 ---
 
-## Retrieval *(Sprint 4)*
+## Retrieval *(Sprints 4-5)*
+
+### `POST /api/ask` — RAG over the accumulated corpus
+```json
+{ "question": "Which bodies regulate higher education in India?",
+  "top_k": 6, "alpha": 0.7 }
+```
+
+**The difference from `/api/run` is the point of Sprint 5.** `/api/run` fetches
+the web and analyses fresh articles, taking minutes. This reads only what is
+already stored and indexed, and answers in ~40-60s. Everything the engine has
+ever read stops being inert.
+
+The answer is constrained to the retrieved passages, and **citations are
+validated against them**:
+
+| Field | Meaning |
+|---|---|
+| `answer` | the text, with `[n]` citations |
+| `citations[]` | only the numbers that actually resolve — each with document_id, title, url, source, authority tier |
+| `invalid_citations[]` | **numbers the model invented.** A model can emit `[7]` when six passages were supplied; that is fabricated provenance and it is reported, never rendered as though it resolved |
+| `refused` | `true` when the corpus did not support an answer — **a successful outcome, not an error** |
+| `context_chunks`, `dropped_for_budget` | how much context was used, and what the budget excluded |
+
+`409` when nothing is indexed yet (with the command to fix it), `503` when the
+embedding model or reasoner is unreachable.
+
+Verified: "Which bodies regulate higher education in India?" answered in 56s
+citing UGC and AISHE, both resolving to real government URLs, zero invalid
+citations. "What was the rainfall in Chennai in March 1997?" returned
+`refused: true` with zero citations rather than inventing an answer.
+
+---
+
 
 ### `GET /api/search`
 `q` (required), `limit`, `alpha`.

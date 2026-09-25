@@ -1,4 +1,4 @@
-"""Sprint 4 — chunking, embedding contracts and hybrid search.
+"""Sprints 4 and 5 — chunking, embedding, hybrid search, and RAG answering.
 
 NO TEST CALLS A MODEL. Every vector here is constructed by hand and every query
 vector is passed in explicitly, so the suite tests what the CODE guarantees and
@@ -211,6 +211,86 @@ def main() -> int:
     check("the expected model is reported for filtering",
           isinstance(retrieval.expected_model(), str) and retrieval.expected_model())
 
+    print("\n=== 8. RAG: context building (Sprint 5) ===")
+    H = retrieval.Hit
+    hits = [
+        H(chunk_uid="u1", document_id=11, ordinal=0, text="Funding rose to 5 percent.",
+          score=0.9, title="Budget report", url="http://a", source_name="UGC",
+          authority_tier=1),
+        H(chunk_uid="u2", document_id=12, ordinal=0, text="Enrolment fell slightly.",
+          score=0.8, title="AISHE survey", url="http://b", source_name="AISHE",
+          authority_tier=2),
+    ]
+    ctx = retrieval.build_context(hits)
+    check("every chunk becomes a numbered citation", ctx.included == 2)
+    check("citation numbers start at 1 and are contiguous",
+          [c.n for c in ctx.citations] == [1, 2])
+    check("the context text carries the numbers", "[1]" in ctx.text and "[2]" in ctx.text)
+    check("a citation keeps its document and url",
+          ctx.citations[0].document_id == 11 and ctx.citations[0].url == "http://a",
+          "a citation that cannot be resolved is not provenance")
+    check("two chunks from one document cite separately",
+          len(retrieval.build_context([hits[0], hits[0]]).citations) == 2,
+          "which passage supported the claim, not merely which page")
+
+    empty_ctx = retrieval.build_context([])
+    check("no hits produces an empty context", empty_ctx.is_empty)
+
+    blank = retrieval.build_context([H(chunk_uid="u3", document_id=1, ordinal=0,
+                                       text="   ", score=0.1)])
+    check("a blank chunk is not given a citation number", blank.is_empty)
+
+    tight = retrieval.build_context(hits, budget=40)
+    check("the budget stops cleanly at a chunk boundary",
+          tight.included >= 1 and tight.included < 2,
+          "a half-chunk would be cited for a fact no longer in the prompt")
+    check("what the budget dropped is reported",
+          tight.dropped_for_budget > 0)
+
+    print("\n=== 9. RAG: citation validation ===")
+    cn = retrieval.cited_numbers
+    check("a single citation is found", cn("Funding rose [1].") == {1})
+    check("grouped citations are found", cn("Both agree [1, 2].") == {1, 2})
+    check("adjacent citations are found", cn("See [1][2].") == {1, 2})
+    check("prose without citations yields none", cn("No citation here.") == set())
+    check("a year in brackets is still parsed as a number, not prose",
+          cn("[2024]") == {2024},
+          "which is exactly why the range check below is required")
+
+    good = retrieval.validate("Funding rose to 5 percent [1].", ctx)
+    check("a valid citation resolves to its source",
+          len(good.used) == 1 and good.used[0].document_id == 11)
+    check("a valid answer reports no invalid citations", good.invalid_citations == [])
+    check("a valid answer is not a refusal", good.refused is False)
+
+    bad = retrieval.validate("Something else entirely [7].", ctx)
+    check("a FABRICATED citation is detected", bad.invalid_citations == [7],
+          "the model cited passage 7 when only 2 were supplied")
+    check("a fabricated citation resolves to nothing", bad.used == [])
+    check("fabrication is surfaced in the payload",
+          bad.as_dict()["invalid_citations"] == [7],
+          "reported, never quietly rendered as though it resolved")
+
+    ref = retrieval.validate(f"{retrieval.REFUSAL_MARKER}\nNo passage covers this.",
+                             ctx)
+    check("a refusal is recognised", ref.refused is True,
+          "the corpus not supporting an answer is a successful outcome")
+    check("a refusal carries no citations", ref.used == [])
+
+    check("an empty model reply is treated as a non-answer, not a crash",
+          retrieval.validate("", ctx).text == "")
+
+    print("\n=== 10. RAG: the prompt ===")
+    prompt = retrieval.build_prompt("How is it funded?", ctx)
+    check("the prompt contains the question", "How is it funded?" in prompt)
+    check("the prompt contains the passages", "Funding rose to 5 percent." in prompt)
+    check("the prompt forbids inventing citation numbers",
+          "Never invent a citation number" in prompt)
+    check("the prompt offers an explicit refusal path",
+          retrieval.REFUSAL_MARKER in prompt)
+    check("the prompt assigns no persona", "you are an expert" not in prompt.lower(),
+          "inviting a role invites expertise the passages do not contain")
+
     cleanup()
     return summary()
 
@@ -218,7 +298,7 @@ def main() -> int:
 def summary() -> int:
     failed = [r for r in RESULTS if not r[1]]
     print("\n" + "=" * 62)
-    print(f"SPRINT 4: {len(RESULTS) - len(failed)}/{len(RESULTS)} checks passed")
+    print(f"SPRINT 4+5: {len(RESULTS) - len(failed)}/{len(RESULTS)} checks passed")
     for label, _ok, detail in failed:
         print(f"  FAILED: {label}  {detail}")
     return 1 if failed else 0

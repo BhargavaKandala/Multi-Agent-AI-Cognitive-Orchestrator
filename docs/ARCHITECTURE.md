@@ -1,6 +1,6 @@
 # Architecture
 
-**Current state:** v2 Sprint 4 — semantic retrieval over a persistent intelligence layer
+**Current state:** v2 Sprint 5 — RAG over a persistent intelligence layer
 **Branch:** `sprint-3-intelligence` · **Stable demo:** `main` (v1.0.2)
 
 ---
@@ -24,6 +24,7 @@ QUERY → RETRIEVE → CLASSIFY → ANALYSE → EXTRACT → NORMALISE → STORE
 | STORE | `intelligence/persist.py`, `storage/` | no |
 | VERIFY | `intelligence/corroborate.py` | **no** |
 | ANSWER | `engine.synthesize_across_sources` | LLM |
+| *ask* | `retrieval/rag.py` + `/api/ask` | LLM — answers from the stored corpus; citations validated deterministically |
 
 ---
 
@@ -112,10 +113,11 @@ intel_engine/
     persist.py        writes with every reference resolved
     corroborate.py    source counting, syndication detection, contradictions
 
-  retrieval/          ← Sprint 4
+  retrieval/          ← Sprints 4-5
     chunker.py        deterministic splitting — NO MODEL
     embed.py          local embeddings via Ollama (CPU-pinned)
     search.py         cosine + lexical hybrid ranking — no model, no numpy
+    rag.py            context building + CITATION VALIDATION — no model
 
   index_corpus.py     CLI: chunk and embed stored documents
 
@@ -127,7 +129,7 @@ intel_engine/
 
   static/             zero-dependency dashboard (ui.js / views.js / app.js)
   migrations/         Alembic, 0001 → 0005
-  tests/              four executable suites
+  tests/              four executable suites (Sprint 4 covers 4 and 5)
 ```
 
 ---
@@ -153,9 +155,9 @@ All local, CPU-pinned, one Ollama daemon, one wire format.
 
 Stated explicitly so nothing here is mistaken for a capability:
 
-* **RAG** — retrieval exists (`/api/search`, hybrid semantic + lexical over
-  embedded chunks), but retrieved chunks are NOT yet fed back into the answer.
-  The engine still reasons only over the current run's articles. Sprint 5.
+* **RAG inside the run loop** — `POST /api/ask` answers from the accumulated
+  corpus, but `/api/run` still reasons only over the articles it fetched. Wiring
+  corpus retrieval into the run's own analysis is not done.
 * **Geography** — `finding_locations` stores administrative names and a PostGIS
   point column; **no gazetteer, no coordinates, no map**. Locations are
   model-derived and labelled as such. The Regions route says so.

@@ -25,7 +25,7 @@ from pydantic import BaseModel, Field
 
 from pipeline import DataPipeline
 from engine import (research_engine, synthesize_across_sources, active_models,
-                    warm_up, REASONER_MODEL)
+                    warm_up, REASONER_MODEL, reason as engine_reason)
 from query_planner import plan_search
 from schema import ProcessedArticle
 import relevance
@@ -130,6 +130,17 @@ class RunRequest(BaseModel):
         description="Number of articles to carry through the cognitive graph. "
                     "Default 2 keeps a local-CPU demo responsive.",
     )
+
+
+class AskRequest(BaseModel):
+    question: str = Field(
+        default="What is India's education policy funding position?",
+        description="Question to answer from the already-indexed corpus.",
+    )
+    top_k: int = Field(default=6, ge=1, le=20,
+                       description="How many chunks to retrieve as context.")
+    alpha: float = Field(default=0.7, ge=0.0, le=1.0,
+                         description="1.0 pure semantic, 0.0 pure keyword.")
 
 
 # ---------------------------------------------------------------------------
@@ -965,6 +976,67 @@ def semantic_search(q: str, limit: int = 10, alpha: float = 0.7):
         "index": stats,
         "hits": [h.as_dict() for h in hits],
     }
+
+
+@app.post("/api/ask", tags=["retrieval"])
+def ask_corpus(request: AskRequest):
+    """Answer a question from the ACCUMULATED corpus — Sprint 5 (RAG).
+
+    Distinct from `/api/run`, and the difference is the point of the sprint:
+    `/api/run` fetches the web and analyses fresh articles, taking minutes.
+    This reads only what the system has already stored and indexed, and answers
+    in seconds. Everything the engine has ever read stops being inert.
+
+    The answer is constrained to the retrieved passages, and citations are
+    **validated against them**. A model can emit `[7]` when six passages were
+    supplied; that citation is fabricated, and it is reported in
+    `invalid_citations` rather than rendered as though it resolved.
+
+    `refused: true` means the corpus did not support an answer. That is a
+    successful outcome, not an error.
+    """
+    _require_db()
+    question = screen_input(request.question)
+
+    stats = store.chunk_stats()
+    if not stats["embedded"]:
+        raise HTTPException(
+            status_code=409,
+            detail=("Nothing is indexed yet, so there is nothing to answer from. "
+                    "Run `python -m index_corpus --limit 50`."))
+    try:
+        qvec = retrieval.embed_one(question).vector
+    except retrieval.EmbeddingUnavailable as exc:
+        raise HTTPException(status_code=503, detail=str(exc)) from exc
+
+    rows = store.embedded_chunks(embedding_model=retrieval.expected_model())
+    hits = retrieval.rank(question, rows, limit=request.top_k,
+                          alpha=request.alpha, query_vector=qvec)
+    ctx = retrieval.build_context(hits)
+    if ctx.is_empty:
+        return {"question": question, "answer": "", "refused": True,
+                "citations": [], "invalid_citations": [],
+                "retrieved": 0, "index": stats,
+                "note": "Nothing in the corpus matched this question."}
+
+    t0 = time.perf_counter()
+    try:
+        raw = engine_reason(retrieval.build_prompt(question, ctx))
+    except Exception as exc:
+        raise HTTPException(
+            status_code=503,
+            detail=_explain(exc)) from exc
+    text = getattr(raw, "content", None) or str(raw)
+    answered = retrieval.validate(text, ctx)
+
+    payload = answered.as_dict()
+    payload.update({
+        "question": question,
+        "retrieved": len(hits),
+        "elapsed_s": round(time.perf_counter() - t0, 1),
+        "index": stats,
+    })
+    return payload
 
 
 @app.get("/api/retrievals", tags=["measurement"])

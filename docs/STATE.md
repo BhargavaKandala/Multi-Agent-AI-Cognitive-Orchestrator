@@ -39,7 +39,7 @@ has no advantage over asking a model directly.
 
 ## 2. Where it actually is
 
-**Sprint 4 of 10 complete.** Branch `sprint-3-intelligence`; `main` holds the
+**Sprint 5 of 10 complete.** Branch `sprint-3-intelligence`; `main` holds the
 stable v1.0.2 demo.
 
 | # | Sprint | State |
@@ -48,7 +48,7 @@ stable v1.0.2 demo.
 | 2 | Multi-source ingestion | **done** |
 | 3 | Entity modelling + intelligence layer | **done** |
 | 4 | Vector store & embeddings | **done** |
-| 5 | RAG integration | not started |
+| 5 | RAG integration | **done** |
 | 6 | Specialised multi-agent graph | not started |
 | 7 | Verifier / evaluation loop | not started |
 | 8 | Maps, statistics, source exploration | not started |
@@ -65,7 +65,7 @@ QUERY → RETRIEVE → CLASSIFY → ANALYSE → EXTRACT → NORMALISE → STORE
 **Live dataset:** 41 documents · 49 source analyses · 16 claims · 27 runs ·
 54 embedded chunks across 31 documents.
 
-**Tests:** Sprint 1 **31/31** · Sprint 2 **67/67** · Sprint 3 **77/77** · Sprint 4 **38/38**.
+**Tests:** Sprint 1 **31/31** · Sprint 2 **67/67** · Sprint 3 **77/77** · Sprints 4+5 **66/66**.
 No test calls a model — anything a model would decide is stubbed, so a suite
 never changes its verdict based on what a model said that day.
 
@@ -116,6 +116,22 @@ characters** (longest document in the corpus: 2,780). It was set for reasoning
 speed and now silently caps retrieval quality too — most documents yield a
 single chunk. Deliberately left unchanged so the demo timing stays predictable;
 it is the cheapest quality lever available. See `DEMO_RUNBOOK.md §0.3`.
+
+---
+
+### Sprint 5 — RAG over the corpus
+
+`POST /api/ask` answers from what is already indexed, in ~40-60s rather than the
+~8 minutes a full run takes. Three rules are enforced in **code**, not asked for
+in a prompt:
+
+1. The model answers only from the supplied passages.
+2. **Citations are validated against those passages.** A fabricated `[7]` when
+   six were supplied is detected and reported in `invalid_citations`, never
+   rendered as though it resolved. Fabricated provenance inside a system whose
+   whole claim is traceability is worse than none.
+3. **Refusal is a legitimate answer.** Verified: an unanswerable question
+   returned `refused: true` with zero citations instead of inventing one.
 
 ---
 
