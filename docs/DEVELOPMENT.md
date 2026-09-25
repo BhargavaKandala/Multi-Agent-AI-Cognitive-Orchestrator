@@ -19,7 +19,16 @@ ollama pull moondream
 ollama create llama3-cpu       -f models/llama3-cpu.Modelfile
 ollama create llama3.2-3b-cpu  -f models/llama3.2-3b-cpu.Modelfile
 ollama create moondream-cpu    -f models/moondream-cpu.Modelfile
+
+ollama pull nomic-embed-text                                   # Sprint 4
+ollama create nomic-embed-cpu -f models/nomic-embed-cpu.Modelfile
 ```
+
+**The embedder MUST be the CPU-pinned variant.** Stock `nomic-embed-text`
+crashes the runner outright on this machine — `llama-server process has
+terminated: exit status 0xc0000409` (stack-based buffer overrun) on both
+`/api/embeddings` and `/api/embed`. Same root cause as the broken GPU runner.
+`nomic-embed-cpu` returns 768-dim vectors in ~2s.
 
 CPU-pinned (`num_gpu 0`) because this machine's GPU runner is broken — the CUDA
 kernel image is invalid for the card, and any model attempting to offload
@@ -47,6 +56,16 @@ Open `http://127.0.0.1:8000`.
 the dashboard is zero-dependency vanilla JS served from `static/`. `npm run
 build` does not exist and would error.
 
+### Indexing for semantic search
+
+```bash
+venv\Scripts\python.exe -m index_corpus --dry-run      # chunk and report only
+venv\Scripts\python.exe -m index_corpus --limit 50     # chunk + embed
+```
+
+Roughly 1–2s per chunk, CPU-pinned. Interruptible: documents commit one at a
+time, so stopping half way leaves a smaller index, never a corrupt one.
+
 ### Ingestion
 
 ```bash
@@ -61,7 +80,7 @@ firing mid-demo competes with local inference for the same cores.
 
 ## 3. Tests
 
-Three executable suites. Plain scripts rather than pytest — this project has no
+Four executable suites. Plain scripts rather than pytest — this project has no
 test runner, and adding one is a separate decision. Each exits non-zero on
 failure, so they wire into CI unchanged.
 
@@ -69,10 +88,11 @@ failure, so they wire into CI unchanged.
 cd intel_engine
 venv\Scripts\python.exe -m tests.test_sprint1_storage       # 31 checks
 venv\Scripts\python.exe -m tests.test_sprint2_ingestion     # 67 checks
-venv\Scripts\python.exe -m tests.test_sprint3_intelligence  # 60 checks
+venv\Scripts\python.exe -m tests.test_sprint3_intelligence  # 77 checks
+venv\Scripts\python.exe -m tests.test_sprint4_retrieval     # 38 checks
 ```
 
-Sprint 1 and 3 need the database up. **No test calls a model** — everything a
+Sprints 1, 3 and 4 need the database up. **No test calls a model** — everything a
 model would decide is stubbed, so the suites test what the *code* guarantees and
 do not change their verdict based on what a model says on the day.
 

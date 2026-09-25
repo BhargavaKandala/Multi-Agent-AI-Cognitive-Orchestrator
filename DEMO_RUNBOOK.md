@@ -18,6 +18,109 @@ Then: how to run the demo, and the honest answers to the hard questions.
 
 ---
 
+## 0. Plain-language guide
+
+No jargon in this section. Everything here is explained again, more precisely,
+further down.
+
+### 0.1 What happens when you start the project
+
+You run three commands. Here is what each is actually for.
+
+**Command 1 — `docker compose up -d`: start the filing cabinet.**
+This starts the database in the background. Think of it as a very organised
+filing cabinet that remembers everything the system has ever read. It must be
+running *before* anything else, because everything else writes into it.
+
+**Command 2 — `alembic upgrade head`: check the cabinet has the right drawers.**
+Over time the project added new kinds of information to store — claims,
+entities, retrieval records, text chunks. This checks a drawer exists for each
+and adds any that are missing. If nothing is missing it does nothing, so it is
+safe to run every time.
+
+**Command 3 — `uvicorn api:app ...`: start the engine and the website.**
+One program doing two jobs: serving the dashboard you look at, and running the
+research engine behind it. When it prints `Application startup complete`, open
+`http://127.0.0.1:8000`.
+
+A fourth thing must already be running: **Ollama**, which runs the AI models on
+your own machine. Nothing is sent to the internet to be thought about — the
+models live on this computer.
+
+So at rest, three things are running: the **database** (inside Docker),
+**Ollama** (the models), and the **web server** (engine + dashboard).
+
+### 0.2 A tour of what the system does
+
+When you type a question and press run, it goes through these stages. You can
+watch them tick past live on the dashboard.
+
+| Stage | In plain words |
+|---|---|
+| **Understand** | A small model reads your messy question and works out concrete search terms. You never gave it keywords. |
+| **Retrieve** | It searches the web and collects candidate articles. |
+| **Screen (the gate)** | A simple, **non-AI** scoring rule asks "is this actually about the topic?" Poor matches are dropped here, before any expensive thinking. Every rejection is recorded with its score. |
+| **Classify** | A small model gives a second opinion on each survivor and decides which deserve the most effort. |
+| **Analyse** | The big model reads each article properly and writes notes. A separate *critic* model then checks those notes against the original and can send them back to be rewritten. |
+| **Read the picture** | A vision model looks at the article's main image — a second channel of evidence that text-only systems throw away. |
+| **Extract** | A small model pulls out specific factual claims in a fixed format ("this body funded that programme with this amount"). |
+| **Tidy the names** | **No AI.** "Government of India", "GoI" and "Indian government" are recognised as one thing by fixed rules, so the answer is identical every time. |
+| **Store** | Each claim is saved with a hard link to the document it came from. The database will not accept a claim with no source — enforced by structure, not good intentions. |
+| **Check support** | **No AI.** Counts how many *different* sources say the same thing, and flags claims that contradict each other. It never picks a winner. |
+| **Answer** | The big model writes one combined answer across all sources, with clickable citations. |
+
+The dashboard then lets you explore what accumulated: documents, claims,
+organisations and people, the connections between them, what the gate rejected,
+and how well-supported each claim is.
+
+**The single most important idea:** you can click any claim and follow it back
+to the document and web page it came from. Nothing here is allowed to assert
+something it cannot source.
+
+### 0.3 Why Docker, what the database is, and how to get better results
+
+**Why is Docker running in the background?**
+PostgreSQL is a serious piece of software that would normally have to be
+installed and maintained directly on Windows. Docker runs it in a sealed box
+instead:
+
+* **Nothing is installed into Windows.** Delete the container and the machine is
+  exactly as it was.
+* **It is identical everywhere.** The same box runs on any other computer, so
+  "works on my machine" stops being a risk.
+* **It includes extras that are painful to install by hand** — notably PostGIS,
+  the geography extension this project uses for locations.
+
+It runs detached (`-d`) because a database is a *service*: it should sit quietly
+waiting, not occupy a terminal window.
+
+**What database is it?**
+**PostgreSQL 16** with the **PostGIS 3.4** extension — 16 tables covering
+documents, claims, entities, relationships, decisions, retrieval records and
+text chunks.
+
+The project started on SQLite (a single file). That was replaced in Sprint 1
+because SQLite cannot safely handle concurrent writers, has no real support for
+structured JSON querying or geography, and does not scale past a toy corpus.
+
+**How do you make it better at what it does?**
+Expanded in §2 and §3, but the short version: **the models do not improve by
+themselves.** They are fixed files on disk and nothing here trains. What
+actually improves results, in order of impact:
+
+1. **Give it more to read.** The big one, and it needs no code. With one source
+   per fact, nothing can ever be confirmed. `python -m ingest --limit 20`.
+2. **Let it read more of each article.** It currently stores only the first
+   **2,000 characters** of every document (`FULLTEXT_CHARS`). That was set to
+   keep the demo fast and it caps quality everywhere downstream — including the
+   new semantic search, which can only index text that was kept.
+3. **Fix silent extraction failures** — pages that yield almost no text and get
+   analysed anyway (§1.1).
+4. **Tune the thresholds** against the decisions now being recorded.
+5. **Not** a bigger model. That was measured, and it was *worse* (§3.6).
+
+---
+
 ## 1. What is recorded about retrieved information
 
 Retrieval used to be a black box. A document row said what a document *was* —
@@ -202,11 +305,23 @@ reasoning and produces near-worthless findings. A minimum-length guard at the
 enrichment boundary is a small change; the metadata to find the cases now
 exists.
 
-### 3.3 Hybrid retrieval — Sprints 4–5
+### 3.3 Hybrid retrieval — **built (Sprint 4)**, RAG still to come
 
-`chunks` is provisioned and empty. Today retrieval is keyword-driven and
-structured-only; semantic retrieval would let a question reach evidence that
-shares no vocabulary with it. Judge it only once §3.1 is done.
+Documents are now chunked, embedded locally with `nomic-embed-cpu`
+(768-dimensional), and searchable at `GET /api/search`. Ranking is hybrid:
+`alpha` weights semantic similarity against exact keyword matching, and both
+component scores are returned so a result can be explained rather than trusted.
+
+It works — "how are universities regulated in India" returns UGC and AISHE while
+sharing almost no vocabulary with either — but judge it properly only once §3.1
+and §3.2 are done. **It can only index text that was kept**, so the 2,000-char
+cap limits it directly: most documents produce a single chunk.
+
+Still to come (Sprint 5): feeding retrieved chunks back into the answer, so the
+model reasons over the corpus rather than only over the current run's articles.
+That is what RAG actually means, and the retrieval half is now in place.
+
+Index with `python -m index_corpus --limit 50`.
 
 ### 3.4 Tune routing thresholds against recorded outcomes
 
@@ -302,6 +417,94 @@ a whole run. Corroboration counted content hashes per *finding* rather than per
 Because nothing was ingested at scale yet — §3.1. It is the main thing standing
 between the current system and one whose verification layer actually does
 something.
+
+---
+
+---
+
+## 6. What to learn next, to go deeper
+
+Ordered so each builds on the last. These are chosen because **this project
+already contains a working example of each** — you can read the code next to the
+theory, which is far faster than learning either alone.
+
+### Tier 1 — the ground you are already standing on
+
+| Topic | Why it matters here | Where it lives in this repo |
+|---|---|---|
+| **Embeddings & vector similarity** | Just added. Why "how are universities regulated" finds UGC without sharing a word with it. Learn cosine similarity and what a 768-dimensional vector *is*. | `retrieval/search.py`, `retrieval/embed.py` |
+| **Chunking strategies** | Everything in retrieval depends on it. Chunk badly and no model can compensate. | `retrieval/chunker.py` |
+| **RAG (Retrieval-Augmented Generation)** | The pattern the next sprint implements: retrieve first, then let the model answer *from* what was retrieved. | Sprint 5, not built yet |
+| **Tokenisation & context windows** | Explains the 2,000-character cap, why chunk size is 1,200, and why a chunk longer than the window is silently truncated. | `models/*.Modelfile` (`num_ctx`) |
+
+### Tier 2 — what makes it trustworthy rather than impressive
+
+| Topic | Why it matters here |
+|---|---|
+| **Precision / recall / F1** | You cannot say "it got better" without these. The vocabulary for §2.4. |
+| **Evaluation sets & baselines** | The single biggest missing piece in this project. Learn how a held-out set is built and why it must be frozen. |
+| **Calibration** (reliability diagrams, ECE) | Our confidence numbers *rank* but are not probabilities. This is the theory for fixing that. |
+| **Inter-annotator agreement** | How you decide a label is right when humans disagree — needed before any evaluation set is credible. |
+
+### Tier 3 — how the models actually behave
+
+| Topic | Why it matters here |
+|---|---|
+| **Logits, softmax & temperature** | The decision layer is built directly on this: one token, logprobs, softmax over allowed labels. Read `decision/local_logit.py` alongside it. |
+| **Structured output / constrained decoding** | How a model is forced to emit valid JSON instead of prose. `intelligence/extract.py` uses `json_schema`. |
+| **Quantisation** (Q4/Q8, GGUF) | Why an 8B model runs at all on this machine, and what is lost. |
+| **Prompt injection & tool safety** | We classify injection risk already. Worth understanding the attack properly. |
+
+### Tier 4 — the direction of travel
+
+| Topic | Why it matters here |
+|---|---|
+| **LangGraph: state, cycles, conditional edges** | The analysis loop is a cyclic graph. Sprint 6 turns it into specialised agents. |
+| **Multi-agent decomposition** | Planner / researcher / verifier as separate roles — Sprint 6. |
+| **Knowledge graphs & entity resolution** | We already do a simple version deterministically. The formal field is large and directly applicable. |
+| **Fine-tuning: LoRA / QLoRA, SFT vs preference tuning** | Sprint 10. Learn *what a dataset must look like* before learning the training loop — the dataset is the hard part. |
+| **ANN indexes: HNSW, IVF** | When brute-force cosine stops being adequate. Read this before adopting ChromaDB, so the decision is informed. |
+
+**If you only learn three things:** embeddings + RAG (to finish retrieval),
+evaluation sets (to make any improvement claim provable), and logits/softmax (to
+understand the decision layer that is already running).
+
+---
+
+## 7. Suggestions
+
+Honest, in priority order.
+
+**1. Grow the corpus before building anything else.**
+41 documents, every claim single-sourced. Corroboration, contradiction detection
+and now semantic search are all built, tested, and starved. Ingestion needs no
+new code. This is the highest-value hour available.
+
+**2. Raise `FULLTEXT_CHARS` and measure what it costs.**
+Storing 2,000 characters per document caps analysis *and* retrieval. Try 6,000
+on a handful of documents, compare finding quality and run time, and decide with
+numbers. One environment variable.
+
+**3. Build the frozen evaluation set (10–20 questions).**
+Small is fine. Write the questions, hand-check what a good answer contains, and
+never change them. Without this, every future claim of improvement is opinion.
+It is also the seed of the Sprint 9 dataset.
+
+**4. Do not adopt ChromaDB yet.**
+It was measured to work, but it adds 51 packages and bumps pydantic and uvicorn
+underneath a running service. At 54 chunks, brute-force cosine is milliseconds.
+Adopt it when corpus size makes approximate search necessary — `chunk_uid` means
+that will be a rebuild, not a migration.
+
+**5. Resist adding features before the demo.**
+The system now does considerably more than it can *show* well. Rehearsing the
+existing narrative is worth more than another capability nobody has seen work.
+
+**6. Keep the honesty.**
+The most defensible thing about this project is that it says what it does not
+know: it shows rejected sources, reports "single source" when that is the truth,
+and refuses to call a three-point line a trend. That is rarer than any feature,
+and it is the thing to protect under pressure to look impressive.
 
 ---
 

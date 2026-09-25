@@ -1,6 +1,6 @@
 # Architecture
 
-**Current state:** v2 Sprint 3 — persistent intelligence layer
+**Current state:** v2 Sprint 4 — semantic retrieval over a persistent intelligence layer
 **Branch:** `sprint-3-intelligence` · **Stable demo:** `main` (v1.0.2)
 
 ---
@@ -112,22 +112,29 @@ intel_engine/
     persist.py        writes with every reference resolved
     corroborate.py    source counting, syndication detection, contradictions
 
+  retrieval/          ← Sprint 4
+    chunker.py        deterministic splitting — NO MODEL
+    embed.py          local embeddings via Ollama (CPU-pinned)
+    search.py         cosine + lexical hybrid ranking — no model, no numpy
+
+  index_corpus.py     CLI: chunk and embed stored documents
+
   storage/
     db.py             engine, pooling, actionable errors
-    models.py         16 tables (incl. `retrievals`, Sprint 3 addendum)
+    models.py         16 tables (incl. `retrievals`; `chunks` now carries vectors)
     repositories.py   the only module that writes SQL
     migrate_sqlite.py one-time v1 import
 
   static/             zero-dependency dashboard (ui.js / views.js / app.js)
-  migrations/         Alembic, 0001 → 0003
-  tests/              three executable suites
+  migrations/         Alembic, 0001 → 0005
+  tests/              four executable suites
 ```
 
 ---
 
 ## 5. Model roster
 
-Four roles, each on the smallest model that does its job. Published by
+Five roles, each on the smallest model that does its job. Published by
 `/api/health` so the claim is checkable rather than asserted.
 
 | Class | Role | Model | Why |
@@ -136,6 +143,7 @@ Four roles, each on the smallest model that does its job. Published by
 | LLM 8B | fact-check / self-critique | `llama3-cpu` | a 3B over-flags valid analysis |
 | LLM 8B | brief + cross-source synthesis | `llama3-cpu` | prose quality |
 | VLM 1.8B | lead-image evidence | `moondream-cpu` | describing a photo is easier than reasoning about one |
+| Embedder 137M | semantic retrieval | `nomic-embed-cpu` | 768-dim; stock variant crashes the runner, must be CPU-pinned |
 
 All local, CPU-pinned, one Ollama daemon, one wire format.
 
@@ -145,8 +153,9 @@ All local, CPU-pinned, one Ollama daemon, one wire format.
 
 Stated explicitly so nothing here is mistaken for a capability:
 
-* **Vector retrieval / embeddings** — `chunks` table exists, is empty. Sprint 4.
-* **Hybrid retrieval** — structured DB retrieval only.
+* **RAG** — retrieval exists (`/api/search`, hybrid semantic + lexical over
+  embedded chunks), but retrieved chunks are NOT yet fed back into the answer.
+  The engine still reasons only over the current run's articles. Sprint 5.
 * **Geography** — `finding_locations` stores administrative names and a PostGIS
   point column; **no gazetteer, no coordinates, no map**. Locations are
   model-derived and labelled as such. The Regions route says so.

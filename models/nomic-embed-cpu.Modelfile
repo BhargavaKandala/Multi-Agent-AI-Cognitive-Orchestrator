@@ -1,0 +1,27 @@
+# CPU-pinned embedding model for semantic retrieval (Sprint 4).
+#
+# Why a pinned variant instead of plain `nomic-embed-text`:
+#   * The stock model crashes the Ollama runner outright on this machine —
+#     `llama-server process has terminated: exit status 0xc0000409` (stack-based
+#     buffer overrun) on BOTH /api/embeddings and /api/embed. That is the same
+#     failure class as this machine's broken GPU runner: the CUDA kernel image is
+#     invalid for this card, so any model attempting to offload layers dies.
+#     `num_gpu 0` forces pure-CPU execution.
+#   * `num_thread 8` matches the 8 PHYSICAL cores, consistent with every other
+#     pinned model here. Oversubscribing the 16 logical cores measurably slows
+#     CPU decode rather than speeding it up.
+#   * `num_ctx 2048` comfortably exceeds the chunk size used for indexing. A
+#     chunk longer than the context window is silently truncated before it is
+#     embedded, which would corrupt the vector without any error — so this must
+#     stay at or above the chunker's ceiling.
+#
+# No temperature: embedding is deterministic, there is nothing to sample.
+#
+# Build (one-off):
+#   ollama create nomic-embed-cpu -f models/nomic-embed-cpu.Modelfile
+
+FROM nomic-embed-text
+
+PARAMETER num_gpu 0
+PARAMETER num_thread 8
+PARAMETER num_ctx 2048

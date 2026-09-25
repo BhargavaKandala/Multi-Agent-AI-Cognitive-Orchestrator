@@ -113,6 +113,24 @@ chunks = Table(
     Column("token_count", Integer),
     Column("text", Text, nullable=False),
     Column("embedded_at", DateTime(timezone=True)),  # NULL = not yet in the vector store
+    # SPRINT 4. The vector lives in Postgres, not only in a side-car index.
+    #
+    # ChromaDB was the plan and remains viable — it was measured to install and
+    # work under Smart App Control. It was deferred because adopting it now
+    # would add 51 packages (10 compiled) and BUMP pydantic, pydantic_core,
+    # uvicorn and anyio underneath a working FastAPI service. Keeping the
+    # authoritative vector here means Chroma stays exactly what the schema
+    # always said it was — a rebuildable index keyed by `chunk_uid`, adoptable
+    # when corpus size makes approximate search actually necessary.
+    #
+    # At this corpus size brute-force cosine is milliseconds, so an ANN index
+    # would be solving a problem this dataset does not have.
+    Column("embedding", JSONB),          # list[float]
+    # An embedding is a measurement; measurements record their instrument.
+    # Vectors from different models are NOT comparable, so mixing them silently
+    # would poison every similarity score computed across them.
+    Column("embedding_model", Text),
+    Column("embedding_dim", Integer),
     Column("created_at", DateTime(timezone=True), nullable=False,
            server_default=func.now()),
     UniqueConstraint("document_id", "ordinal", name="uq_chunks_document_ordinal"),

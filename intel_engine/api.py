@@ -39,6 +39,7 @@ import scheduler
 import domain
 import connectors
 import decision
+import retrieval
 import intelligence
 
 # How many extra candidates to retrieve beyond `count` so the relevance gate has
@@ -926,6 +927,44 @@ def intelligence_decisions():
             "observed_routes": stats.get("decision_routes", {}),
             "decisions_recorded": stats.get("decisions", 0),
             "avg_latency_ms": stats.get("avg_decision_latency_ms")}
+
+
+@app.get("/api/search", tags=["retrieval"])
+def semantic_search(q: str, limit: int = 10, alpha: float = 0.7):
+    """Hybrid search over embedded chunks — Sprint 4.
+
+    `alpha` weights semantic against lexical: 1.0 is pure vector search, 0.0 is
+    pure keyword. Both component scores are returned so a result can be
+    explained rather than trusted.
+
+    Vectors are compared only within ONE embedding model. Vectors from different
+    models are not comparable, and mixing them yields scores that look plausible
+    and mean nothing.
+    """
+    _require_db()
+    if not q or not q.strip():
+        raise HTTPException(status_code=400, detail="A query is required.")
+
+    stats = store.chunk_stats()
+    if not stats["embedded"]:
+        return {"query": q, "hits": [], "index": stats,
+                "note": ("Nothing is indexed yet. Run "
+                         "`python -m index_corpus --limit 50` to chunk and embed "
+                         "the stored documents.")}
+    try:
+        qvec = retrieval.embed_one(q).vector
+    except retrieval.EmbeddingUnavailable as exc:
+        raise HTTPException(status_code=503, detail=str(exc)) from exc
+
+    rows = store.embedded_chunks(embedding_model=retrieval.expected_model())
+    hits = retrieval.rank(q, rows, limit=limit, alpha=alpha, query_vector=qvec)
+    return {
+        "query": q,
+        "alpha": alpha,
+        "searched_chunks": len(rows),
+        "index": stats,
+        "hits": [h.as_dict() for h in hits],
+    }
 
 
 @app.get("/api/retrievals", tags=["measurement"])

@@ -20,7 +20,7 @@ import hashlib
 import json
 from datetime import datetime, timezone
 
-from sqlalchemy import func, insert, select, update
+from sqlalchemy import delete, func, insert, select, update
 from sqlalchemy.dialects.postgresql import insert as pg_insert
 
 from .db import engine
@@ -465,6 +465,106 @@ def record_retrievals(run_id: str, rows: list[dict]) -> int:
     with engine().begin() as conn:
         conn.execute(insert(retrievals), payload)
     return len(payload)
+
+
+def save_chunks(document_id: int, rows: list[dict]) -> int:
+    """Replace this document's chunks with a freshly computed set.
+
+    Delete-then-insert rather than upsert: chunk boundaries move when a document
+    is re-extracted, so ordinal 3 of the new set is not ordinal 3 of the old
+    one. Leaving stale chunks behind would keep vectors that no longer
+    correspond to any text in the document — findable, and wrong.
+    """
+    if not rows:
+        return 0
+    with engine().begin() as conn:
+        conn.execute(delete(chunks).where(chunks.c.document_id == document_id))
+        conn.execute(insert(chunks), [{
+            "chunk_uid": r["chunk_uid"],
+            "document_id": document_id,
+            "ordinal": r["ordinal"],
+            "char_start": r.get("char_start"),
+            "char_end": r.get("char_end"),
+            "token_count": r.get("token_count"),
+            "text": r["text"],
+            "embedding": r.get("embedding"),
+            "embedding_model": r.get("embedding_model"),
+            "embedding_dim": r.get("embedding_dim"),
+            "embedded_at": _now() if r.get("embedding") else None,
+            "created_at": _now(),
+        } for r in rows])
+    return len(rows)
+
+
+def documents_needing_chunks(limit: int = 50) -> list[dict]:
+    """Documents with real text and no chunks yet, longest first.
+
+    Longest first because they carry the most retrievable content per embedding
+    call, and on this machine each call costs seconds.
+    """
+    sub = select(chunks.c.document_id).distinct()
+    with engine().connect() as conn:
+        rows = conn.execute(
+            select(documents.c.document_id, documents.c.title,
+                   documents.c.content, documents.c.url)
+            .where(documents.c.content.isnot(None))
+            .where(func.length(documents.c.content) > 200)
+            .where(documents.c.document_id.notin_(sub))
+            .order_by(func.length(documents.c.content).desc())
+            .limit(max(1, min(limit, 500)))
+        ).mappings().all()
+    return [dict(r) for r in rows]
+
+
+def embedded_chunks(embedding_model: str | None = None,
+                    limit: int = 5000) -> list[dict]:
+    """Chunks that carry a vector, with their document provenance.
+
+    Filtered to ONE embedding model. Vectors from different models are not
+    comparable, and mixing them yields similarity scores that look reasonable
+    and mean nothing.
+    """
+    q = (select(chunks.c.chunk_uid, chunks.c.document_id, chunks.c.ordinal,
+                chunks.c.text, chunks.c.embedding, chunks.c.embedding_model,
+                documents.c.title, documents.c.url, documents.c.source_id,
+                sources.c.name.label("source_name"),
+                sources.c.authority_tier)
+         .select_from(chunks.join(documents,
+                                  chunks.c.document_id == documents.c.document_id)
+                      .outerjoin(sources, documents.c.source_id == sources.c.source_id))
+         .where(chunks.c.embedding.isnot(None))
+         .limit(max(1, min(limit, 20000))))
+    if embedding_model:
+        q = q.where(chunks.c.embedding_model == embedding_model)
+    with engine().connect() as conn:
+        return [dict(r) for r in conn.execute(q).mappings().all()]
+
+
+def chunk_stats() -> dict:
+    """How much of the corpus is actually searchable."""
+    with engine().connect() as conn:
+        total = conn.execute(select(func.count()).select_from(chunks)).scalar() or 0
+        embedded = conn.execute(
+            select(func.count()).select_from(chunks)
+            .where(chunks.c.embedding.isnot(None))).scalar() or 0
+        docs_chunked = conn.execute(
+            select(func.count(func.distinct(chunks.c.document_id)))
+            .select_from(chunks)).scalar() or 0
+        docs_total = conn.execute(
+            select(func.count()).select_from(documents)).scalar() or 0
+        models = {k: v for k, v in conn.execute(
+            select(chunks.c.embedding_model, func.count())
+            .where(chunks.c.embedding_model.isnot(None))
+            .group_by(chunks.c.embedding_model)).all()}
+    return {
+        "chunks": total,
+        "embedded": embedded,
+        "documents_chunked": docs_chunked,
+        "documents_total": docs_total,
+        "embedding_models": models,
+        # More than one model here means the index is internally incomparable.
+        "mixed_models": len(models) > 1,
+    }
 
 
 def run_history(limit: int = 50) -> list[dict]:

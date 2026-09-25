@@ -1,0 +1,228 @@
+"""Sprint 4 — chunking, embedding contracts and hybrid search.
+
+NO TEST CALLS A MODEL. Every vector here is constructed by hand and every query
+vector is passed in explicitly, so the suite tests what the CODE guarantees and
+never changes its verdict based on what an embedding model produced that day.
+That is the same rule the other three suites hold to.
+
+Database sections write under a dedicated document prefix and clean up after
+themselves.
+"""
+import sys
+import uuid
+from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+
+from sqlalchemy import delete, insert, select  # noqa: E402
+
+import retrieval  # noqa: E402
+import storage  # noqa: E402
+from storage.db import engine  # noqa: E402
+from storage.models import chunks, documents  # noqa: E402
+
+RESULTS: list[tuple[str, bool, str]] = []
+TEST_URL = "http://sprint4-test/"
+
+
+def check(label: str, ok: bool, detail: str = "") -> None:
+    RESULTS.append((label, bool(ok), detail))
+    print(f"  {'PASS' if ok else 'FAIL'}  {label}")
+    if detail:
+        print(f"        {detail}")
+
+
+def cleanup() -> None:
+    with engine().begin() as conn:
+        ids = [r[0] for r in conn.execute(
+            select(documents.c.document_id)
+            .where(documents.c.url.like(f"{TEST_URL}%"))).all()]
+        if ids:
+            conn.execute(delete(chunks).where(chunks.c.document_id.in_(ids)))
+            conn.execute(delete(documents).where(documents.c.document_id.in_(ids)))
+
+
+def _make_document(text: str) -> int:
+    uid = uuid.uuid4().hex[:16]
+    with engine().begin() as conn:
+        return conn.execute(
+            insert(documents).values(
+                doc_uid=uid, url=f"{TEST_URL}{uid}", title="s4 probe",
+                content=text, content_hash=uid)
+            .returning(documents.c.document_id)).scalar_one()
+
+
+def main() -> int:
+    print("=== 1. Chunking is deterministic ===")
+    text = ("India announced a new education policy. " * 20 + "\n\n"
+            + "The regulator issued fresh guidance. " * 20)
+    a = retrieval.chunk_text(text)
+    b = retrieval.chunk_text(text)
+    check("same input produces the same chunk count", len(a) == len(b), f"{len(a)}")
+    check("same input produces byte-identical text",
+          [c.text for c in a] == [c.text for c in b])
+    check("same input produces identical uids",
+          [c.uid(1) for c in a] == [c.uid(1) for c in b],
+          "re-chunking must not orphan embeddings built earlier")
+
+    check("uid depends on the document",
+          a[0].uid(1) != a[0].uid(2),
+          "two documents sharing a sentence are still different chunks")
+
+    changed = retrieval.chunk_text(text + " One more sentence added here.")
+    check("changed text yields a different uid for the affected chunk",
+          changed[-1].uid(1) != a[-1].uid(1),
+          "a stale uid would silently keep a vector that no longer matches")
+
+    print("\n=== 2. Chunk boundaries and sizing ===")
+    check("no chunk exceeds twice the target",
+          all(len(c.text) <= retrieval.TARGET_CHARS * 2 for c in a),
+          f"max {max(len(c.text) for c in a)} chars")
+    check("ordinals are contiguous from zero",
+          [c.ordinal for c in a] == list(range(len(a))))
+
+    short = retrieval.chunk_text("Too short to matter.")
+    check("a very short document still produces ONE chunk",
+          len(short) == 1,
+          "dropping it would make the document unfindable with no error anywhere")
+
+    check("empty text produces no chunks", retrieval.chunk_text("") == [])
+    check("whitespace-only text produces no chunks",
+          retrieval.chunk_text("   \n\n  ") == [])
+
+    one_para = "word " * 2000                       # far over the ceiling
+    big = retrieval.chunk_text(one_para)
+    check("a single over-long paragraph is split, not truncated",
+          len(big) > 1 and sum(len(c.text) for c in big) > retrieval.TARGET_CHARS,
+          f"{len(big)} chunks")
+
+    print("\n=== 3. Cosine similarity ===")
+    check("identical vectors score 1.0",
+          abs(retrieval.cosine([1.0, 2.0, 3.0], [1.0, 2.0, 3.0]) - 1.0) < 1e-9)
+    check("orthogonal vectors score 0.0",
+          abs(retrieval.cosine([1.0, 0.0], [0.0, 1.0])) < 1e-9)
+    check("opposite vectors score -1.0",
+          abs(retrieval.cosine([1.0, 0.0], [-1.0, 0.0]) + 1.0) < 1e-9)
+    check("a zero vector scores 0.0 rather than dividing by zero",
+          retrieval.cosine([0.0, 0.0], [1.0, 1.0]) == 0.0)
+    check("mismatched dimensions score 0.0 rather than raising",
+          retrieval.cosine([1.0, 2.0], [1.0, 2.0, 3.0]) == 0.0,
+          "vectors from different models must never silently compare")
+    check("scale does not affect cosine",
+          abs(retrieval.cosine([1.0, 1.0], [5.0, 5.0]) - 1.0) < 1e-9)
+
+    print("\n=== 4. Lexical scoring ===")
+    ks = retrieval.keyword_score
+    check("all terms present scores 1.0",
+          ks("education policy", "the education policy was announced") == 1.0)
+    check("no terms present scores 0.0", ks("semiconductor", "education policy") == 0.0)
+    check("half the terms scores 0.5",
+          abs(ks("education semiconductor", "education news") - 0.5) < 1e-9)
+    check("scoring is case-insensitive", ks("EDUCATION", "education") == 1.0)
+    check("short stop-ish terms are ignored",
+          ks("of the", "anything at all") == 0.0,
+          "terms of 3 characters or fewer carry no signal here")
+
+    print("\n=== 5. Hybrid ranking ===")
+    rows = [
+        {"chunk_uid": "c1", "document_id": 1, "ordinal": 0,
+         "text": "India education policy funding announced",
+         "embedding": [1.0, 0.0, 0.0]},
+        {"chunk_uid": "c2", "document_id": 2, "ordinal": 0,
+         "text": "unrelated content about shipping",
+         "embedding": [0.0, 1.0, 0.0]},
+    ]
+    hits = retrieval.rank("education policy", rows, query_vector=[1.0, 0.0, 0.0])
+    check("the semantically closest chunk ranks first", hits[0].chunk_uid == "c1")
+    check("scores are ordered", all(
+        hits[i].score >= hits[i + 1].score for i in range(len(hits) - 1)))
+
+    pure_lex = retrieval.rank("shipping", rows, alpha=0.0,
+                              query_vector=[1.0, 0.0, 0.0])
+    check("alpha=0 ignores the vector entirely",
+          pure_lex[0].chunk_uid == "c2",
+          "lexical-only must find the exact word even with an opposite vector")
+
+    pure_sem = retrieval.rank("shipping", rows, alpha=1.0,
+                              query_vector=[1.0, 0.0, 0.0])
+    check("alpha=1 ignores keywords entirely", pure_sem[0].chunk_uid == "c1")
+
+    check("limit is respected",
+          len(retrieval.rank("education", rows, limit=1,
+                             query_vector=[1.0, 0.0, 0.0])) == 1)
+
+    no_vec = [{"chunk_uid": "c3", "document_id": 3, "ordinal": 0,
+               "text": "no vector here", "embedding": None}]
+    check("a chunk with no vector is skipped, not crashed on",
+          retrieval.rank("vector", no_vec, query_vector=[1.0, 0.0, 0.0])[0].chunk_uid == "c3",
+          "lexical still scores it; cosine contributes zero")
+
+    check("a result carries its provenance fields",
+          hasattr(hits[0], "document_id") and "document_id" in hits[0].as_dict())
+
+    print("\n=== 6. Chunk persistence ===")
+    doc_id = _make_document("para one here. " * 30 + "\n\n" + "para two here. " * 30)
+    cs = retrieval.chunk_text("para one here. " * 30 + "\n\n" + "para two here. " * 30)
+    rows_to_save = [{
+        "chunk_uid": c.uid(doc_id), "ordinal": c.ordinal, "text": c.text,
+        "char_start": c.char_start, "char_end": c.char_end,
+        "token_count": c.token_estimate,
+        "embedding": [0.1] * 8, "embedding_model": "t4-probe", "embedding_dim": 8,
+    } for c in cs]
+    n = storage.save_chunks(doc_id, rows_to_save)
+    check("chunks written", n == len(cs), f"{n} rows")
+
+    again = storage.save_chunks(doc_id, rows_to_save[:1])
+    with engine().connect() as conn:
+        remaining = conn.execute(
+            select(chunks.c.chunk_id).where(chunks.c.document_id == doc_id)).all()
+    check("re-chunking REPLACES rather than accumulating",
+          again == 1 and len(remaining) == 1,
+          "stale chunks would keep vectors matching no text in the document")
+
+    fetched = storage.embedded_chunks(embedding_model="t4-probe")
+    mine = [r for r in fetched if r["document_id"] == doc_id]
+    check("embedded chunks read back with provenance",
+          len(mine) == 1 and mine[0]["title"] == "s4 probe")
+    check("the vector survives the round trip",
+          mine[0]["embedding"] == [0.1] * 8)
+
+    other_model = storage.embedded_chunks(embedding_model="t4-different")
+    check("filtering by embedding model excludes other models",
+          not [r for r in other_model if r["document_id"] == doc_id],
+          "vectors from different models are not comparable")
+
+    stats = storage.chunk_stats()
+    check("chunk_stats reports the index size", stats["chunks"] >= 1)
+    check("chunk_stats can detect a mixed-model index",
+          isinstance(stats["mixed_models"], bool),
+          f"models present: {stats['embedding_models']}")
+
+    print("\n=== 7. Embedding contract (no model called) ===")
+    try:
+        retrieval.embed_one("")
+        check("empty text is refused", False, "no exception raised")
+    except retrieval.EmbeddingUnavailable:
+        check("empty text is refused rather than embedded", True,
+              "a zero vector would rank against everything")
+    except Exception as exc:                                   # noqa: BLE001
+        check("empty text is refused", False, f"wrong exception: {type(exc).__name__}")
+
+    check("the expected model is reported for filtering",
+          isinstance(retrieval.expected_model(), str) and retrieval.expected_model())
+
+    cleanup()
+    return summary()
+
+
+def summary() -> int:
+    failed = [r for r in RESULTS if not r[1]]
+    print("\n" + "=" * 62)
+    print(f"SPRINT 4: {len(RESULTS) - len(failed)}/{len(RESULTS)} checks passed")
+    for label, _ok, detail in failed:
+        print(f"  FAILED: {label}  {detail}")
+    return 1 if failed else 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

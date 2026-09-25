@@ -39,7 +39,7 @@ has no advantage over asking a model directly.
 
 ## 2. Where it actually is
 
-**Sprint 3 of 10 complete.** Branch `sprint-3-intelligence`; `main` holds the
+**Sprint 4 of 10 complete.** Branch `sprint-3-intelligence`; `main` holds the
 stable v1.0.2 demo.
 
 | # | Sprint | State |
@@ -47,7 +47,7 @@ stable v1.0.2 demo.
 | 1 | Persistent data architecture | **done** |
 | 2 | Multi-source ingestion | **done** |
 | 3 | Entity modelling + intelligence layer | **done** |
-| 4 | Vector store & embeddings | not started |
+| 4 | Vector store & embeddings | **done** |
 | 5 | RAG integration | not started |
 | 6 | Specialised multi-agent graph | not started |
 | 7 | Verifier / evaluation loop | not started |
@@ -63,9 +63,9 @@ QUERY → RETRIEVE → CLASSIFY → ANALYSE → EXTRACT → NORMALISE → STORE
 ```
 
 **Live dataset:** 41 documents · 49 source analyses · 16 claims · 27 runs ·
-0 chunks (Sprint 4 fills chunks).
+54 embedded chunks across 31 documents.
 
-**Tests:** Sprint 1 **31/31** · Sprint 2 **67/67** · Sprint 3 **77/77**.
+**Tests:** Sprint 1 **31/31** · Sprint 2 **67/67** · Sprint 3 **77/77** · Sprint 4 **38/38**.
 No test calls a model — anything a model would decide is stubbed, so a suite
 never changes its verdict based on what a model said that day.
 
@@ -88,6 +88,34 @@ not merely unanswered. Now:
 asked different questions is not a controlled comparison, and the trend endpoint
 says so itself (`interpretable: false` below ten points). What converts this into
 a claim is a frozen evaluation set — Sprint 9. See `DEMO_RUNBOOK.md §2`.
+
+---
+
+### Sprint 4 — semantic retrieval (migration `0005`)
+
+Documents are chunked deterministically, embedded locally, and searchable at
+`GET /api/search` with hybrid semantic+lexical ranking. `python -m index_corpus`
+fills the index.
+
+**Two blockers were hit and resolved on evidence:**
+
+* `nomic-embed-text` **crashed the Ollama runner** (`0xc0000409`, stack buffer
+  overrun) on both embedding endpoints — the same failure class as this
+  machine's broken GPU runner. Fixed with a CPU-pinned variant
+  (`models/nomic-embed-cpu.Modelfile`); 768-dim vectors in ~2s.
+* **ChromaDB was deferred, not rejected.** It was measured to install and work
+  under Smart App Control, but adopting it adds 51 packages (10 compiled) and
+  bumps pydantic, pydantic_core, uvicorn and anyio *underneath a running FastAPI
+  service*. The vector therefore lives in Postgres, which is exactly what
+  `chunk_uid` was designed for — Chroma stays a rebuildable index, adoptable
+  when corpus size makes approximate search necessary. At 54 chunks,
+  brute-force cosine is milliseconds.
+
+**Found while indexing:** `FULLTEXT_CHARS` caps stored document text at **2,000
+characters** (longest document in the corpus: 2,780). It was set for reasoning
+speed and now silently caps retrieval quality too — most documents yield a
+single chunk. Deliberately left unchanged so the demo timing stays predictable;
+it is the cheapest quality lever available. See `DEMO_RUNBOOK.md §0.3`.
 
 ---
 
@@ -168,15 +196,25 @@ Full setup, model creation and troubleshooting: `docs/DEVELOPMENT.md`.
 
 ## 6. The next action
 
-**Sprint 4 — vector store and embeddings.** The `chunks` table exists and is
-empty; `chunk_uid` is the key ChromaDB will share, so Chroma can be deleted and
-rebuilt from Postgres alone.
+**Grow the corpus. It needs no new code and it now blocks three things.**
 
-The prerequisite worth doing first: **the corpus needs to be larger before
-retrieval quality can be judged at all.** With 41 documents and no claim
-supported twice, neither vector retrieval nor corroboration can be evaluated
-honestly. Running ingestion to broaden the corpus is the highest-value next
-step, and it needs no new code.
+Semantic retrieval, corroboration and contradiction detection are all built,
+tested and starved: 41 documents, every claim single-sourced, most documents
+yielding a single chunk. None of them can be *evaluated* at this size, so
+building more on top of them is building on an unmeasured foundation.
+
+```bash
+venv\Scripts\python.exe -m ingest --limit 20      # broaden the corpus
+venv\Scripts\python.exe -m index_corpus --limit 50  # then re-index
+```
+
+Worth doing alongside it: raise `FULLTEXT_CHARS` from 2,000 on a few documents
+and measure what it costs in run time versus what it gains in finding quality.
+It is one environment variable and currently caps everything downstream.
+
+**Then Sprint 5 — RAG.** The retrieval half is now in place; Sprint 5 feeds
+retrieved chunks back into the answer so the model reasons over the accumulated
+corpus rather than only over the current run's articles.
 
 Still unwritten from the Sprint 3 brief: the final engineering report and the
-demo script.
+demo script. `DEMO_RUNBOOK.md` now covers most of what the demo script needed.

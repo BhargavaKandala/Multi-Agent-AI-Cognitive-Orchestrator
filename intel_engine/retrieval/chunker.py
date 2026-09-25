@@ -1,0 +1,134 @@
+"""Deterministic document chunking.
+
+NO MODEL. Chunk boundaries must be reproducible: re-chunking the same document
+must produce byte-identical chunks with identical uids, or every embedding built
+before the change silently stops corresponding to the text it claims to
+represent. That is the same reasoning that keeps identity, corroboration and
+contradiction deterministic elsewhere in this system.
+
+Strategy: pack whole paragraphs up to a target size, and only split *within* a
+paragraph when a single paragraph exceeds the ceiling — then on sentence
+boundaries, and only mid-sentence as a last resort. A chunk that ends
+mid-sentence embeds badly: the vector describes a fragment whose meaning depends
+on words that are not in it.
+
+Overlap exists so a fact spanning a boundary is still wholly present in one
+chunk. It costs storage and buys recall.
+"""
+from __future__ import annotations
+
+import hashlib
+import re
+from dataclasses import dataclass
+
+# Sized against the embedding model's context, not chosen arbitrarily.
+# nomic-embed-cpu is pinned to num_ctx 2048 tokens; ~4 chars/token gives roughly
+# 8000 characters of headroom, so 1200 sits far inside it. A chunk longer than
+# the context window is SILENTLY TRUNCATED before embedding — the vector would
+# describe only the beginning, with no error raised anywhere.
+TARGET_CHARS = 1200
+OVERLAP_CHARS = 200
+MIN_CHARS = 120          # below this a chunk carries too little to embed usefully
+
+_PARA = re.compile(r"\n\s*\n")
+# Split after . ! ? followed by whitespace. Deliberately simple: a cleverer
+# splitter is a dependency, and this runs on already-extracted prose.
+_SENT = re.compile(r"(?<=[.!?])\s+")
+
+
+@dataclass(frozen=True)
+class Chunk:
+    ordinal: int
+    text: str
+    char_start: int
+    char_end: int
+
+    @property
+    def token_estimate(self) -> int:
+        """Rough, and labelled rough. The real tokeniser lives in the model; we
+        do not import one, so this is only ever used for reporting."""
+        return max(1, len(self.text) // 4)
+
+    def uid(self, document_id: int) -> str:
+        """Stable identity: same document, same position, same text -> same uid.
+
+        Includes the text, so re-chunking after a content change produces a NEW
+        uid rather than silently reusing one whose embedding no longer matches.
+        This is the key ChromaDB would share if it is adopted as an index.
+        """
+        h = hashlib.sha1(
+            f"{document_id}:{self.ordinal}:{self.text}".encode("utf-8")
+        ).hexdigest()
+        return h[:40]
+
+
+def _split_long(text: str, start: int) -> list[tuple[str, int, int]]:
+    """Break one over-long paragraph on sentence boundaries."""
+    out: list[tuple[str, int, int]] = []
+    sentences = _SENT.split(text)
+    buf, buf_start = "", start
+    cursor = start
+    for s in sentences:
+        if not s:
+            continue
+        if buf and len(buf) + 1 + len(s) > TARGET_CHARS:
+            out.append((buf, buf_start, buf_start + len(buf)))
+            # Start the next chunk with the tail of this one.
+            tail = buf[-OVERLAP_CHARS:] if len(buf) > OVERLAP_CHARS else buf
+            buf = (tail + " " + s).strip()
+            buf_start = max(start, cursor - len(tail))
+        else:
+            buf = (buf + " " + s).strip() if buf else s
+        cursor += len(s) + 1
+    if buf:
+        out.append((buf, buf_start, buf_start + len(buf)))
+
+    # A single sentence longer than the ceiling: cut it. Recorded rather than
+    # hidden, because it is the one case where a chunk can end mid-thought.
+    final: list[tuple[str, int, int]] = []
+    for t, a, b in out:
+        while len(t) > TARGET_CHARS * 2:
+            final.append((t[:TARGET_CHARS], a, a + TARGET_CHARS))
+            t = t[TARGET_CHARS - OVERLAP_CHARS:]
+            a = a + TARGET_CHARS - OVERLAP_CHARS
+        final.append((t, a, b))
+    return final
+
+
+def chunk_text(text: str) -> list[Chunk]:
+    """Split document text into embeddable chunks. Pure function."""
+    if not text or not text.strip():
+        return []
+
+    pieces: list[tuple[str, int, int]] = []
+    cursor = 0
+    for para in _PARA.split(text):
+        raw_len = len(para)
+        para_stripped = para.strip()
+        if para_stripped:
+            offset = cursor + (len(para) - len(para.lstrip()))
+            if len(para_stripped) > TARGET_CHARS:
+                pieces.extend(_split_long(para_stripped, offset))
+            else:
+                pieces.append((para_stripped, offset, offset + len(para_stripped)))
+        cursor += raw_len + 2      # the separator consumed by the split
+
+    # Pack small adjacent paragraphs together, so a document of one-line
+    # paragraphs does not become dozens of near-empty vectors.
+    packed: list[tuple[str, int, int]] = []
+    for t, a, b in pieces:
+        if packed and len(packed[-1][0]) + len(t) + 1 <= TARGET_CHARS:
+            pt, pa, _pb = packed[-1]
+            packed[-1] = (pt + "\n" + t, pa, b)
+        else:
+            packed.append((t, a, b))
+
+    chunks: list[Chunk] = []
+    for i, (t, a, b) in enumerate(packed):
+        # Drop trailing scraps, but never drop the ONLY chunk: a short document
+        # is still a document, and silently indexing nothing would make it
+        # unfindable with no error anywhere.
+        if len(t) < MIN_CHARS and len(packed) > 1:
+            continue
+        chunks.append(Chunk(ordinal=len(chunks), text=t, char_start=a, char_end=b))
+    return chunks

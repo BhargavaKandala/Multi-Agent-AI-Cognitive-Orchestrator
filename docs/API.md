@@ -130,6 +130,32 @@ hosted API and this project does not call it.
 
 ---
 
+## Retrieval *(Sprint 4)*
+
+### `GET /api/search`
+`q` (required), `limit`, `alpha`.
+
+Hybrid search over embedded chunks. `alpha` weights semantic against lexical —
+`1.0` is pure vector search, `0.0` is pure keyword, default `0.7`. Both
+component scores contribute, and every hit carries its document, url, source and
+authority tier, so a result can be explained rather than trusted.
+
+Vectors are compared **within one embedding model only**. Vectors from different
+models are not comparable, and mixing them yields similarity scores that look
+plausible and mean nothing — so `embedding_model` is filtered on, never assumed.
+
+Returns `index` (chunk counts, which models are present, and a `mixed_models`
+flag) alongside `hits`. If nothing is indexed it says so and tells you the
+command to run rather than returning a confusing empty list.
+
+`503` when the embedding model is unreachable or crashes — with the actionable
+message, including the CPU-pinning fix if the runner died.
+
+**Fill the index:** `python -m index_corpus --limit 50` (`--dry-run` to chunk
+and report without embedding or writing).
+
+---
+
 ## Measurement *(Sprint 3 addendum)*
 
 The substrate for "is this improving?". Before these, the pipeline computed a
