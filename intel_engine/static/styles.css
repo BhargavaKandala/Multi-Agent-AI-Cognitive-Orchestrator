@@ -25,10 +25,16 @@
   --paper-raised: #ffffff;
   --line:         #e2e5ea;
   --line-strong:  #cdd3db;
-  --ink:          #14171c;
-  --ink-2:        #444c58;
-  --ink-3:        #6d7583;
-  --ink-4:        #98a0ac;
+  /* The muted end of this ramp was decorative rather than legible: --ink-4 sat
+     at 2.64:1 on paper, well under the 4.5:1 WCAG AA floor for small text, and
+     it was applied to the SMALLEST text in the interface (.doc-meta,
+     .panel-note, .metric-label) — worst contrast paired with worst size.
+     Every step below now clears 4.5:1 on BOTH paper and paper-sunk while
+     staying visually separated from its neighbour. Measured, not eyeballed. */
+  --ink:          #14171c;   /* 17.96:1 on paper */
+  --ink-2:        #3d4551;   /*  9.68:1 */
+  --ink-3:        #5a6270;   /*  6.15:1 */
+  --ink-4:        #6a7280;   /*  4.85:1 — 4.52:1 on paper-sunk */
 
   /* --- the single accent: institutional slate-blue ------------------------ */
   --accent:       #2f4a7d;
@@ -55,13 +61,23 @@
   --mono: ui-monospace, "Cascadia Mono", "SF Mono", "Consolas", monospace;
   --serif: "Iowan Old Style", "Palatino Linotype", "Source Serif 4", Georgia, serif;
 
-  /* Type scale — a fourth-ish ratio, held to strictly. */
+  /* Type scale. This claimed to be "held to strictly" and was not: the UI was
+     built from 29 hardcoded values between 7px and 11px while --t-micro was
+     referenced zero times. Everything now goes through a token, and the floor
+     is 11px — below that, mono metadata stops being readable on a projector,
+     which is where this gets presented.
+
+     Two micro roles, because they behave differently: --t-label is uppercase
+     and letter-spaced, so it carries more per pixel; --t-micro is mixed-case
+     data and needs the extra size. */
   --t-display: 26px;
-  --t-title:   19px;
+  --t-figure:  23px;    /* metric values — tabular, the one off-body-scale role */
   --t-section: 15px;
   --t-body:    14px;
   --t-small:   13px;
-  --t-micro:   11.5px;
+  --t-micro:   12px;    /* mixed-case metadata, mono */
+  --t-label:   11px;    /* uppercase + tracked only */
+  --t-prose:   16px;    /* serif, model-written passages */
 
   /* --- spacing: 4px base, used for everything ---------------------------- */
   --s1: 4px;  --s2: 8px;  --s3: 12px; --s4: 16px;
@@ -80,7 +96,7 @@
   :root {
     --paper:#111418; --paper-sunk:#0c0e12; --paper-raised:#161a20;
     --line:#242a33; --line-strong:#333b47;
-    --ink:#e8ebf0; --ink-2:#b3bbc7; --ink-3:#8b93a1; --ink-4:#666e7c;
+    --ink:#e8ebf0; --ink-2:#b9c1cd; --ink-3:#98a0ae; --ink-4:#828a98;
     --accent:#7ba0dd; --accent-ink:#9dbaea; --accent-soft:#182231; --accent-line:#2b3a52;
     --gov:#5cc194;      --gov-soft:#12251d;
     --paper-src:#a98fe0; --paper-soft:#1d1830;
@@ -95,7 +111,7 @@
 :root[data-theme="dark"] {
   --paper:#111418; --paper-sunk:#0c0e12; --paper-raised:#161a20;
   --line:#242a33; --line-strong:#333b47;
-  --ink:#e8ebf0; --ink-2:#b3bbc7; --ink-3:#8b93a1; --ink-4:#666e7c;
+  --ink:#e8ebf0; --ink-2:#b9c1cd; --ink-3:#98a0ae; --ink-4:#828a98;
   --accent:#7ba0dd; --accent-ink:#9dbaea; --accent-soft:#182231; --accent-line:#2b3a52;
   --gov:#5cc194; --gov-soft:#12251d;
   --paper-src:#a98fe0; --paper-soft:#1d1830;
@@ -109,7 +125,7 @@
 :root[data-theme="light"] {
   --paper:#ffffff; --paper-sunk:#f6f7f9; --paper-raised:#ffffff;
   --line:#e2e5ea; --line-strong:#cdd3db;
-  --ink:#14171c; --ink-2:#444c58; --ink-3:#6d7583; --ink-4:#98a0ac;
+  --ink:#14171c; --ink-2:#3d4551; --ink-3:#5a6270; --ink-4:#6a7280;
   --accent:#2f4a7d; --accent-ink:#223a66; --accent-soft:#eaeef6; --accent-line:#c3cfe4;
   --gov:#1f6b4f; --gov-soft:#e6f2ec;
   --paper-src:#5b3f93; --paper-soft:#efeaf8;
@@ -175,7 +191,7 @@ p { margin: 0 0 var(--s3); }
 
 .nav { padding: var(--s3) var(--s2); flex: 1; overflow-y: auto; }
 .nav-label {
-  font-family: var(--mono); font-size: 10px; letter-spacing: .12em;
+  font-family: var(--mono); font-size: var(--t-label); letter-spacing: .12em;
   text-transform: uppercase; color: var(--ink-4);
   padding: var(--s3) var(--s2) var(--s1);
 }
@@ -196,13 +212,13 @@ p { margin: 0 0 var(--s3); }
 }
 .nav-item[aria-current="page"] .dot { opacity: 1; }
 .nav-count {
-  margin-left: auto; font-family: var(--mono); font-size: 10.5px;
+  margin-left: auto; font-family: var(--mono); font-size: var(--t-micro);
   color: var(--ink-4); font-variant-numeric: tabular-nums;
 }
 
 .sidebar-foot {
   border-top: 1px solid var(--line); padding: var(--s3) var(--s4);
-  font-family: var(--mono); font-size: 10.5px; color: var(--ink-4);
+  font-family: var(--mono); font-size: var(--t-micro); color: var(--ink-4);
   display: flex; align-items: center; gap: var(--s2); flex-wrap: wrap;
 }
 
@@ -276,7 +292,7 @@ p { margin: 0 0 var(--s3); }
 .panel-title {
   font-size: var(--t-small); font-weight: 650; letter-spacing: -0.005em;
 }
-.panel-note { font-family: var(--mono); font-size: 10.5px; color: var(--ink-4); }
+.panel-note { font-family: var(--mono); font-size: var(--t-micro); color: var(--ink-4); }
 .panel-actions { margin-left: auto; display: flex; gap: var(--s2); align-items: center; }
 .panel-body { padding: var(--s4); }
 .panel-body.flush { padding: 0; }
@@ -297,11 +313,11 @@ p { margin: 0 0 var(--s3); }
 .metric { padding: var(--s3) var(--s4); border-right: 1px solid var(--line); }
 .metric:last-child { border-right: 0; }
 .metric-label {
-  font-family: var(--mono); font-size: 10px; letter-spacing: .1em;
+  font-family: var(--mono); font-size: var(--t-label); letter-spacing: .1em;
   text-transform: uppercase; color: var(--ink-4);
 }
 .metric-value {
-  font-size: 23px; font-weight: 600; letter-spacing: -0.02em;
+  font-size: var(--t-figure); font-weight: 600; letter-spacing: -0.02em;
   font-variant-numeric: tabular-nums; margin-top: 2px; line-height: 1.15;
 }
 .metric-value.muted { color: var(--ink-4); font-weight: 500; }
@@ -312,7 +328,7 @@ p { margin: 0 0 var(--s3); }
    -------------------------------------------------------------------------- */
 .badge {
   display: inline-flex; align-items: center; gap: 5px;
-  font-family: var(--mono); font-size: 10.5px; font-weight: 600;
+  font-family: var(--mono); font-size: var(--t-label); font-weight: 600;
   letter-spacing: .02em; padding: 2px 7px; border-radius: 3px;
   background: var(--unknown-soft); color: var(--unknown); white-space: nowrap;
 }
@@ -323,7 +339,7 @@ p { margin: 0 0 var(--s3); }
 .badge-unknown  { background: var(--unknown-soft); color: var(--unknown); }
 
 .tier {
-  font-family: var(--mono); font-size: 10px; font-weight: 700;
+  font-family: var(--mono); font-size: var(--t-micro); font-weight: 700;
   width: 18px; height: 18px; border-radius: 3px;
   display: inline-flex; align-items: center; justify-content: center; flex: none;
 }
@@ -346,7 +362,7 @@ p { margin: 0 0 var(--s3); }
 .table-wrap { overflow-x: auto; }
 table { width: 100%; border-collapse: collapse; font-size: var(--t-small); }
 thead th {
-  text-align: left; font-family: var(--mono); font-size: 10px;
+  text-align: left; font-family: var(--mono); font-size: var(--t-label);
   letter-spacing: .1em; text-transform: uppercase; color: var(--ink-4);
   font-weight: 600; padding: var(--s2) var(--s4); border-bottom: 1px solid var(--line);
   white-space: nowrap; background: var(--paper-raised);
@@ -362,7 +378,7 @@ td.shrink { width: 1%; white-space: nowrap; }
 
 .doc-title { font-weight: 550; color: var(--ink); display: block; line-height: 1.4; }
 .doc-meta {
-  font-family: var(--mono); font-size: 10.5px; color: var(--ink-4);
+  font-family: var(--mono); font-size: var(--t-micro); color: var(--ink-4);
   margin-top: 3px; display: flex; gap: var(--s2); flex-wrap: wrap; align-items: center;
 }
 .doc-meta a { color: var(--ink-4); }
@@ -384,7 +400,7 @@ td.shrink { width: 1%; white-space: nowrap; }
 .chip[aria-pressed="true"] {
   background: var(--accent-soft); border-color: var(--accent-line); color: var(--accent-ink);
 }
-.filter-spacer { margin-left: auto; font-family: var(--mono); font-size: 10.5px; color: var(--ink-4); }
+.filter-spacer { margin-left: auto; font-family: var(--mono); font-size: var(--t-micro); color: var(--ink-4); }
 
 /* --------------------------------------------------------------------------
    charts — SVG, drawn only where the data says something
@@ -409,7 +425,7 @@ td.shrink { width: 1%; white-space: nowrap; }
 .spark .axis { stroke: var(--line); stroke-width: 1; }
 .spark-labels {
   display: flex; justify-content: space-between;
-  font-family: var(--mono); font-size: 10px; color: var(--ink-4); margin-top: var(--s1);
+  font-family: var(--mono); font-size: var(--t-micro); color: var(--ink-4); margin-top: var(--s1);
 }
 
 /* --------------------------------------------------------------------------
@@ -423,7 +439,7 @@ td.shrink { width: 1%; white-space: nowrap; }
 .activity-item:last-child { border-bottom: 0; }
 .activity-rail { display: flex; justify-content: center; padding-top: 5px; }
 .activity-text { font-size: var(--t-small); color: var(--ink-2); min-width: 0; }
-.activity-time { font-family: var(--mono); font-size: 10.5px; color: var(--ink-4); margin-top: 2px; }
+.activity-time { font-family: var(--mono); font-size: var(--t-micro); color: var(--ink-4); margin-top: 2px; }
 
 /* --------------------------------------------------------------------------
    states — empty / loading / error
@@ -433,7 +449,7 @@ td.shrink { width: 1%; white-space: nowrap; }
 .state-body { color: var(--ink-3); font-size: var(--t-small); margin: var(--s2) auto 0; max-width: 46ch; }
 .state-sprint {
   display: inline-block; margin-top: var(--s3);
-  font-family: var(--mono); font-size: 10.5px; color: var(--ink-4);
+  font-family: var(--mono); font-size: var(--t-micro); color: var(--ink-4);
   border: 1px dashed var(--line-strong); border-radius: var(--radius-sm);
   padding: var(--s1) var(--s2);
 }
@@ -453,7 +469,7 @@ td.shrink { width: 1%; white-space: nowrap; }
 }
 .field { flex: 1 1 340px; min-width: 0; }
 label.lbl {
-  display: block; font-family: var(--mono); font-size: 10px; letter-spacing: .1em;
+  display: block; font-family: var(--mono); font-size: var(--t-label); letter-spacing: .1em;
   text-transform: uppercase; color: var(--ink-4); margin-bottom: 5px;
 }
 input.text, select.select {
@@ -469,7 +485,7 @@ select.select { min-width: 92px; }
   padding: var(--s3) var(--s4); border-bottom: 1px solid var(--line);
   font-size: var(--t-small);
 }
-.run-status .detail { font-family: var(--mono); font-size: 10.5px; color: var(--ink-3); }
+.run-status .detail { font-family: var(--mono); font-size: var(--t-micro); color: var(--ink-3); }
 .run-status.is-error { background: var(--bad-soft); color: var(--bad); }
 .run-status.is-done  { background: var(--ok-soft); }
 .spin {
@@ -490,7 +506,7 @@ select.select { min-width: 92px; }
 .plan-row { display: grid; grid-template-columns: 96px 1fr; gap: var(--s3);
   padding: var(--s2) 0; font-size: var(--t-small); }
 .plan-row + .plan-row { border-top: 1px solid var(--line); }
-.plan-key { font-family: var(--mono); font-size: 10px; letter-spacing: .1em;
+.plan-key { font-family: var(--mono); font-size: var(--t-label); letter-spacing: .1em;
   text-transform: uppercase; color: var(--ink-4); padding-top: 3px; }
 .term {
   display: inline-block; font-family: var(--mono); font-size: var(--t-micro);
@@ -519,7 +535,7 @@ select.select { min-width: 92px; }
 @keyframes barFill { from { transform: scaleX(0); } }
 .gate-score { font-family: var(--mono); font-size: var(--t-micro); text-align: right;
   font-variant-numeric: tabular-nums; }
-.gate-state { font-family: var(--mono); font-size: 10px; letter-spacing: .04em; }
+.gate-state { font-family: var(--mono); font-size: var(--t-label); letter-spacing: .04em; }
 .s-analysed .gate-mark, .s-analysed .gate-state, .s-analysed .gate-score { color: var(--ok); }
 .s-analysed .gate-fill { background: var(--ok); }
 .s-near .gate-mark, .s-near .gate-state, .s-near .gate-score { color: var(--accent); }
@@ -548,25 +564,25 @@ select.select { min-width: 92px; }
 @keyframes flash { 0% { opacity: 0; } 20% { opacity: .09; } 100% { opacity: 0; } }
 .src-head { padding: var(--s3) var(--s4); border-bottom: 1px solid var(--line);
   background: var(--paper-sunk); }
-.src-idx { font-family: var(--mono); font-size: 10px; letter-spacing: .12em;
+.src-idx { font-family: var(--mono); font-size: var(--t-label); letter-spacing: .12em;
   color: var(--ink-4); }
 .src-title { font-size: var(--t-section); font-weight: 600; margin-top: 3px;
   letter-spacing: -0.012em; }
-.src-meta { font-family: var(--mono); font-size: 10.5px; color: var(--ink-4);
+.src-meta { font-family: var(--mono); font-size: var(--t-micro); color: var(--ink-4);
   margin-top: 5px; display: flex; gap: var(--s2); flex-wrap: wrap; align-items: center; }
 
 .region { padding: var(--s4); }
 .region + .region { border-top: 1px solid var(--line); }
 .region-head { display: flex; align-items: center; gap: var(--s2); margin-bottom: var(--s3); }
-.region-name { font-family: var(--mono); font-size: 10px; letter-spacing: .1em;
+.region-name { font-family: var(--mono); font-size: var(--t-label); letter-spacing: .1em;
   text-transform: uppercase; font-weight: 700; }
-.region-tag { font-family: var(--mono); font-size: 10px; color: var(--ink-4); }
+.region-tag { font-family: var(--mono); font-size: var(--t-micro); color: var(--ink-4); }
 .region.grounded  .region-name { color: var(--data); }
 .region.visual    .region-name { color: var(--paper-src); }
 .region.synthesis .region-name { color: var(--accent); }
 .region.synthesis { background: var(--paper-sunk); }
 
-.sect { font-family: var(--mono); font-size: 10px; letter-spacing: .1em;
+.sect { font-family: var(--mono); font-size: var(--t-label); letter-spacing: .1em;
   text-transform: uppercase; color: var(--ink-4); margin: 0 0 6px;
   padding-bottom: 4px; border-bottom: 1px solid var(--line); }
 .cols { display: grid; grid-template-columns: repeat(auto-fit, minmax(216px, 1fr));
@@ -575,9 +591,25 @@ ul.list { margin: 0; padding-left: 17px; }
 ul.list li { margin-bottom: 4px; font-size: var(--t-small); }
 .none { color: var(--ink-4); font-size: var(--t-small); font-style: italic; }
 
+/* A finding's statement — the actual claim, and the most-read text in the
+   interface. It was set with an inline `font-size:15px` and no measure, so a
+   400-character statement (the schema ceiling) rendered as one unbroken line
+   across a 1440px container. */
+.claim {
+  font-size: var(--t-section); line-height: 1.55; color: var(--ink);
+  margin-bottom: var(--s2); max-width: 78ch;
+}
+
 /* Model-written prose gets the serif. This is the one typographic signal that
-   separates analysis from record, and it is worth a whole family. */
-.prose { font-family: var(--serif); font-size: 15.5px; line-height: 1.62; color: var(--ink); }
+   separates analysis from record, and it is worth a whole family.
+
+   The measure matters more here than anywhere else in the interface: .content
+   is 1440px, so unconstrained this ran ~145 characters per line — roughly twice
+   what the eye tracks before it starts losing its place on the return sweep.
+   72ch is the constraint, and it is on the text rather than the card so the
+   surrounding chrome still uses the full width. */
+.prose { font-family: var(--serif); font-size: var(--t-prose); line-height: 1.65;
+  color: var(--ink); max-width: 72ch; }
 .prose h4 { font-family: var(--sans); font-size: var(--t-micro); letter-spacing: .08em;
   text-transform: uppercase; color: var(--ink-3); margin: var(--s4) 0 var(--s2); }
 .prose h4:first-child { margin-top: 0; }
@@ -591,15 +623,15 @@ ul.list li { margin-bottom: 4px; font-size: var(--t-small); }
   background: var(--warn-soft); border-radius: var(--radius-sm);
   font-size: var(--t-small); color: var(--ink-2);
 }
-.unc-label { font-family: var(--mono); font-size: 10px; letter-spacing: .08em;
+.unc-label { font-family: var(--mono); font-size: var(--t-label); letter-spacing: .08em;
   text-transform: uppercase; color: var(--warn); margin-right: var(--s2); font-weight: 700; }
 
-.review { font-family: var(--mono); font-size: 10px; padding: 2px 6px; border-radius: 3px; }
+.review { font-family: var(--mono); font-size: var(--t-micro); padding: 2px 6px; border-radius: 3px; }
 .rv-pass { background: var(--ok-soft); color: var(--ok); }
 .rv-flag { background: var(--bad-soft); color: var(--bad); }
 .crit { margin-top: var(--s3); padding: var(--s3); background: var(--bad-soft);
   border-radius: var(--radius-sm); font-size: var(--t-small); }
-.crit-label { font-family: var(--mono); font-size: 10px; letter-spacing: .08em;
+.crit-label { font-family: var(--mono); font-size: var(--t-label); letter-spacing: .08em;
   text-transform: uppercase; color: var(--bad); font-weight: 700; }
 
 .vis-wrap { display: flex; gap: var(--s4); align-items: flex-start; }
@@ -609,7 +641,7 @@ ul.list li { margin-bottom: 4px; font-size: var(--t-small); }
 .vis-text { margin: 0; font-size: var(--t-small); color: var(--ink-2); }
 
 .cite {
-  font-family: var(--mono); font-size: 10px; font-weight: 600;
+  font-family: var(--mono); font-size: var(--t-micro); font-weight: 600;
   color: var(--accent); background: var(--accent-soft);
   border: 1px solid var(--accent-line); border-radius: 3px;
   padding: 0 4px; margin: 0 2px; cursor: pointer; vertical-align: 1px;
@@ -620,13 +652,17 @@ ul.list li { margin-bottom: 4px; font-size: var(--t-small); }
 .ev-row { display: grid; grid-template-columns: minmax(0,1fr) auto 30px;
   gap: var(--s3); align-items: center; padding: 5px var(--s4); font-size: var(--t-small); }
 .ev-row + .ev-row { border-top: 1px solid var(--line); }
-.ev-head-row { font-family: var(--mono); font-size: 10px; letter-spacing: .08em;
+.ev-head-row { font-family: var(--mono); font-size: var(--t-label); letter-spacing: .08em;
   text-transform: uppercase; color: var(--ink-4); }
 .ev-name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--ink-2); }
 .ev-row.corr .ev-name { color: var(--ink); font-weight: 600; }
 .ev-cells { display: flex; gap: 5px; }
 .ev-col { width: 24px; text-align: center; font-family: var(--mono); position: relative; }
-.ev-eye { position: absolute; top: -6px; right: -2px; font-size: 7px; color: var(--paper-src); }
+/* Marks a cell whose evidence includes a VLM reading of the lead image. At 7px
+   this was present in the DOM and invisible on screen, which is the same as not
+   shipping it. 10px with the cell given room to hold it. */
+.ev-eye { position: absolute; top: -7px; right: -3px; font-size: 10px; line-height: 1;
+  color: var(--paper-src); }
 .ev-cell { width: 24px; height: 15px; border-radius: 3px; border: 1px solid var(--line);
   background: var(--paper-sunk); display: block; }
 .ev-cell.on { background: var(--gov-soft); border-color: var(--gov); cursor: pointer; }
@@ -639,12 +675,12 @@ ul.list li { margin-bottom: 4px; font-size: var(--t-small); }
 .roster-row { display: grid; grid-template-columns: 40px minmax(0,1fr) 1.3fr;
   gap: var(--s3); align-items: baseline; padding: var(--s2) var(--s4); font-size: var(--t-small); }
 .roster-row + .roster-row { border-top: 1px solid var(--line); }
-.roster-cls { font-family: var(--mono); font-size: 9.5px; font-weight: 700;
+.roster-cls { font-family: var(--mono); font-size: var(--t-micro); font-weight: 700;
   text-align: center; padding: 2px 0; border-radius: 3px; }
 .cls-slm { background: var(--gov-soft); color: var(--gov); }
 .cls-llm { background: var(--paper-soft); color: var(--paper-src); }
 .cls-vlm { background: var(--data-soft); color: var(--data); }
-.roster-model { font-family: var(--mono); font-size: 11px; color: var(--ink-2);
+.roster-model { font-family: var(--mono); font-size: var(--t-micro); color: var(--ink-2);
   overflow: hidden; text-overflow: ellipsis; }
 .roster-role { color: var(--ink-3); font-size: var(--t-micro); }
 

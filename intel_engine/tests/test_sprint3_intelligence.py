@@ -256,6 +256,30 @@ def main() -> int:
           "syndication is one report, however many sites carry it")
     check("syndication is flagged explicitly", synd.syndicated is True)
 
+    # --- regression: syndication is a property of DOCUMENTS, not findings ----
+    # Every case above uses distinct document ids, so a document contributing
+    # more than one finding was never exercised. It reported `syndicated` by
+    # counting its own hash twice.
+    twice = intelligence.assess([row(1, 10, 100, "A", chash="SAME"),
+                                 row(2, 10, 100, "A", chash="SAME")])
+    check("two findings from ONE document are not syndication",
+          twice.syndicated is False,
+          "a document repeating a hash it alone owns is one document")
+    check("one document, two findings -> still single_source",
+          twice.status == intelligence.SINGLE,
+          "support is counted in sources, and there is one")
+
+    # The consequence that actually mattered: `syndicated` vetoes INDEPENDENT,
+    # so this previously demoted genuine two-source corroboration.
+    indep2 = intelligence.assess([row(1, 10, 100, "A", chash="AAA"),
+                                  row(2, 10, 100, "A", chash="AAA"),
+                                  row(3, 11, 200, "B", chash="BBB")])
+    check("a source yielding two findings still corroborates independently",
+          indep2.status == intelligence.INDEPENDENT,
+          "distinct bodies from distinct sources; the repeat is not syndication")
+    check("distinct sources still counted correctly alongside the repeat",
+          indep2.supporting_source_count == 2)
+
     print("\n=== 9. Contradiction detection ===")
     conflicts = intelligence.detect([
         row(1, 10, 100, "A", "Allocation is Rs 36,006 crore for the state"),

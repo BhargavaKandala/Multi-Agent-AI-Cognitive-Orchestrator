@@ -11,6 +11,25 @@ This is **not** a summarizer. The emphasis is on autonomous retrieval and progre
 
 ---
 
+## Documentation
+
+**Start with [`docs/STATE.md`](docs/STATE.md)** — one page saying where the
+project actually stands, what is honestly weak, the invariants that must not be
+broken, and the next action. Everything else is reference.
+
+| | |
+|---|---|
+| [`docs/STATE.md`](docs/STATE.md) | **the resume point** — current state, weaknesses, next step |
+| [`docs/ARCHITECTURE.md`](docs/ARCHITECTURE.md) | pipeline, invariants, module map, model roster |
+| [`docs/ARCHITECTURE_EVOLUTION.md`](docs/ARCHITECTURE_EVOLUTION.md) | the ten-sprint plan and the current→target delta |
+| [`docs/DATABASE.md`](docs/DATABASE.md) | schema, migrations, useful queries |
+| [`docs/API.md`](docs/API.md) | endpoint reference |
+| [`docs/DECISION_LAYER.md`](docs/DECISION_LAYER.md) | how routing decides what deserves reasoning |
+| [`docs/DEVELOPMENT.md`](docs/DEVELOPMENT.md) | setup, tests, dependency policy, troubleshooting |
+| [`CONTEXT.md`](CONTEXT.md) | change log — history, not present state |
+
+---
+
 ## Architecture
 
 The system enforces a strict boundary between deterministic data handling and non-deterministic cognition. This separation is the central design thesis, and everything else follows from it.

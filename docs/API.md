@@ -100,21 +100,27 @@ is a function of what is currently stored, and a stale corroboration count is
 worse than none.
 
 ```json
-{ "total_findings": 5, "independently_corroborated": 0,
-  "multi_source": 0, "single_source": 5,
+{ "total_findings": 16, "distinct_claims": 15,
+  "independently_corroborated": 0, "multi_source": 0, "single_source": 15,
   "groups": [ { "status": "...", "supporting_source_count": 2,
                 "supporting_source_names": ["UGC", "The Hindu"],
                 "syndicated": false, "document_ids": [1, 2] } ] }
 ```
+
+**The status buckets partition `distinct_claims`, not `total_findings`.** Two
+findings that normalise to the same `statement_key` are one claim with two
+pieces of support, so the two totals differ and both are reported. Reporting
+only `total_findings` beside the buckets implied corroboration that did not
+exist.
 
 Statuses: `single_source`, `multi_source` (several documents, **not**
 independent — same source or identical text), `independently_corroborated`
 (distinct sources, distinct text), `contradicted`.
 
 > **Three sources are not truth.** One press release can appear on twenty sites.
-> `supporting_source_count` counts **distinct sources**, `syndicated` flags
-> shared content hashes, and source names are always returned so a reader can
-> judge independence themselves.
+> `supporting_source_count` counts **distinct sources**, `syndicated` flags a
+> content hash shared **across distinct documents**, and source names are always
+> returned so a reader can judge independence themselves.
 
 ### `GET /api/intelligence/decisions`
 Provider, mechanism, thresholds, observed route counts, mean latency.

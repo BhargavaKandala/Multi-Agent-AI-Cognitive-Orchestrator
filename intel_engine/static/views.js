@@ -420,8 +420,7 @@ const Views = (() => {
               <span class="region-tag" style="margin-left:auto">${
                 esc(f.extraction_model || "")}</span>
             </div>
-            <div style="font-size:15px;line-height:1.5;margin-bottom:var(--s2)">${
-              esc(f.statement)}</div>
+            <div class="claim">${esc(f.statement)}</div>
             ${f.entities.length ? `<div style="margin-bottom:var(--s2)">${
               f.entities.map(en => `<span class="term">${esc(en.name)}</span>`).join("")
             }</div>` : ""}
@@ -670,7 +669,9 @@ const Views = (() => {
         }) +
         panel({
           title: "Corroboration",
-          note: `${num(corr.total_findings)} findings`,
+          // The bars below count CLAIMS, so the note must too — labelling them
+          // "findings" made the totals disagree with the chart beneath them.
+          note: `${num(corr.distinct_claims)} claims · ${num(corr.total_findings)} findings`,
           body: corr.total_findings ? `
             ${bars([
               { key: "independent", label: "Independent", value: corr.independently_corroborated },
@@ -678,6 +679,8 @@ const Views = (() => {
               { key: "single", label: "Single source", value: corr.single_source },
             ])}
             <div class="doc-meta" style="margin-top:var(--s3)">
+              Counted in claims, not findings: two findings that normalise to the
+              same statement are one claim with two pieces of support.
               Independent means distinct sources with distinct text. Several
               documents carrying one syndicated release count as multi-source,
               not as confirmation.

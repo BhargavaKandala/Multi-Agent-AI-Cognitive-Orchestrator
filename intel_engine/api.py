@@ -829,8 +829,14 @@ def intelligence_corroboration(limit: int = 40):
     _require_db()
     rows = store.all_finding_rows()
     groups = intelligence.assess_all(rows)
+    # The status buckets partition GROUPS (distinct claims), not findings: two
+    # findings that normalise to the same statement_key are one claim with two
+    # pieces of support. Reporting only `total_findings` beside them mixed
+    # units — 16 findings next to 15 single_source reads as "one is
+    # corroborated" when none is. Both totals are now named for what they count.
     return {
         "total_findings": len(rows),
+        "distinct_claims": len(groups),
         "independently_corroborated": sum(
             1 for c in groups if c.status == intelligence.INDEPENDENT),
         "multi_source": sum(1 for c in groups if c.status == intelligence.MULTI),

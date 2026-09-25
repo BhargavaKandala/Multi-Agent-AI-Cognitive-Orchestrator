@@ -45,7 +45,17 @@ class Corroboration:
     source_ids: list[int] = field(default_factory=list)
     source_names: list[str] = field(default_factory=list)
     publication_dates: list[str] = field(default_factory=list)
-    content_hashes: list[str] = field(default_factory=list)
+    # ONE content hash per DISTINCT document, keyed by document_id.
+    #
+    # This was a plain list appended once per finding, which made a document
+    # contribute its hash as many times as it produced findings. Two findings
+    # from a single document therefore looked like two documents sharing a
+    # body, i.e. syndication. Because `syndicated` vetoes INDEPENDENT below,
+    # that silently DEMOTED genuinely independent corroboration to
+    # multi_source whenever one of the sources yielded two findings —
+    # under-reporting real support, which is the costlier direction to be
+    # wrong in here.
+    doc_hashes: dict[int, str] = field(default_factory=dict)
 
     @property
     def supporting_source_count(self) -> int:
@@ -58,8 +68,12 @@ class Corroboration:
 
     @property
     def syndicated(self) -> bool:
-        """Do several documents share one body? Then they are one report."""
-        hashes = [h for h in self.content_hashes if h]
+        """Do several DOCUMENTS share one body? Then they are one report.
+
+        Compares one hash per distinct document, so repeated findings from the
+        same document can never be mistaken for a syndicated copy.
+        """
+        hashes = [h for h in self.doc_hashes.values() if h]
         return len(hashes) > len(set(hashes))
 
     def as_dict(self) -> dict:
@@ -97,8 +111,10 @@ def assess(rows: list[dict]) -> Corroboration:
             c.source_names.append(r["source_name"])
         if r.get("published_date"):
             c.publication_dates.append(str(r["published_date"]))
-        if r.get("content_hash"):
-            c.content_hashes.append(r["content_hash"])
+        # Attributed to its document. A hash with no document cannot evidence
+        # syndication *between* documents, so it is deliberately not counted.
+        if r.get("content_hash") and r.get("document_id") is not None:
+            c.doc_hashes[r["document_id"]] = r["content_hash"]
 
     distinct_sources = c.supporting_source_count
     if distinct_sources >= 2 and not c.syndicated:
