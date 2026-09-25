@@ -451,6 +451,7 @@ const ROUTES = {
   entities:      Views.Entities,
   relationships: Views.Relationships,
   decisions:     Views.Decisions,
+  retrieval:     Views.Retrieval,
   geography:     Views.Geography,
   research:      Research,
 };

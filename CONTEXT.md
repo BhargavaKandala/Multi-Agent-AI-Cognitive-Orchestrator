@@ -68,6 +68,43 @@ Future work attaches at these three seams and nowhere else.
 ## 7. Change Log
 Every structural edit is recorded here. Newest first.
 
+### v2 Sprint 3 addendum — 2026-09-25 · Measurement substrate (migration `0004`)
+Answering "how do I know this is getting better?" required first admitting that
+the system could not answer it.
+
+- **Run metrics were computed and thrown away.** Every run produced `retrieved`,
+  `gate_kept`, `screened`, `analysed`, `skipped`, per-stage seconds,
+  `findings_extracted`, `entities_created`, `reasoning_calls_avoided` — and the
+  whole record died with the HTTP response. Now retained as `runs.metrics`
+  (JSONB, so the metric set can grow without a migration). A run predating a
+  metric **lacks the key** rather than reporting a misleading zero.
+- **`finish_run` had existed since Sprint 1 and was never called.** Every real
+  run in the table read `running` forever, with no source count and no elapsed
+  time. It is now invoked from the same `finally` that guarantees a terminal
+  status, and `begin_run` opens the record before any work — previously the row
+  was a side effect of the first saved analysis, so a run that retrieved nothing
+  left no trace and `runs.query` was never written by anything.
+- **`retrievals` (new table).** One row per (run, candidate): rank, gate score,
+  gate status, which signal terms matched, extracted character count, outcome.
+  Retrieval facts are per-RUN, not per-document — the same URL fetched twice has
+  two ranks and two outcomes, and `documents` had nowhere to put them.
+  **Rejected candidates are recorded**, with `document_id` null because they are
+  never enriched; they are the half that makes gate precision measurable, and
+  they were previously scored in memory and forgotten.
+- **It earned its keep immediately.** The first run after it landed showed the
+  *top-ranked* source entering full analysis on **97 characters** of extracted
+  text — silent extraction failure costing a full reasoning pass, invisible
+  until something measured it.
+- **`/api/retrievals`, `/api/runs`, `/api/metrics/trend`**, plus a Retrieval
+  view in the dashboard that surfaces thin extractions explicitly. The trend
+  endpoint **refuses to declare improvement**: `interpretable` is false below ten
+  points, with a note that runs differing in query and corpus size are not a
+  controlled comparison. Instrumentation is not evidence; a frozen evaluation set
+  is what would license the claim, and that is Sprint 9.
+- `DEMO_RUNBOOK.md` rewritten around the three questions this raised: what is
+  recorded, how improvement would be known, and where the remaining leverage is.
+  Sprint 3 suite 64 → **77 checks**.
+
 ### v2 Sprint 3 — 2026-09-24 · Persistent intelligence layer (branch `sprint-3-intelligence`)
 The pipeline becomes QUERY → RETRIEVE → **CLASSIFY** → ANALYSE → **EXTRACT →
 NORMALISE → STORE** → RETRIEVE → **VERIFY** → ANSWER.

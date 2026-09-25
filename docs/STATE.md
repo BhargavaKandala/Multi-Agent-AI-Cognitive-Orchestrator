@@ -65,9 +65,29 @@ QUERY → RETRIEVE → CLASSIFY → ANALYSE → EXTRACT → NORMALISE → STORE
 **Live dataset:** 41 documents · 49 source analyses · 16 claims · 27 runs ·
 0 chunks (Sprint 4 fills chunks).
 
-**Tests:** Sprint 1 **31/31** · Sprint 2 **67/67** · Sprint 3 **64/64**.
+**Tests:** Sprint 1 **31/31** · Sprint 2 **67/67** · Sprint 3 **77/77**.
 No test calls a model — anything a model would decide is stubbed, so a suite
 never changes its verdict based on what a model said that day.
+
+### Sprint 3 addendum — measurement (migration `0004`)
+
+The pipeline computed a full metric record every run and **discarded it**, and
+`finish_run` had existed since Sprint 1 without ever being called — so every real
+run read `running` forever. "Is this improving?" was unanswerable in principle,
+not merely unanswered. Now:
+
+* **`retrievals`** — one row per (run, candidate): rank, gate score, gate status,
+  which signal terms matched, extracted character count, outcome. **Includes the
+  candidates the gate rejected**, which are the half that makes gate precision
+  measurable at all.
+* **`runs.metrics` (JSONB)** — the per-run record, retained. Runs predating it
+  carry `null`, not zeroes.
+* `GET /api/retrievals` · `GET /api/runs` · `GET /api/metrics/trend`
+
+**The instrumentation exists; the evidence does not yet.** A trend over runs that
+asked different questions is not a controlled comparison, and the trend endpoint
+says so itself (`interpretable: false` below ten points). What converts this into
+a claim is a frozen evaluation set — Sprint 9. See `DEMO_RUNBOOK.md §2`.
 
 ---
 
@@ -121,6 +141,12 @@ These were each paid for with a bug. Changing them is a decision, not a tidy-up.
 7. **Counting units are named.** Findings are not claims. Corroboration buckets
    partition claims; `total_findings` and `distinct_claims` are both reported
    because conflating them invents corroboration that does not exist.
+8. **Measurement never fails a run.** `begin_run`, `record_retrievals` and
+   `finish_run` are each wrapped so that losing a measurement row cannot break a
+   run that otherwise succeeded. `finish_run` lives in the same `finally` that
+   guarantees a terminal status.
+9. **Rejected candidates are kept.** The gate's discards are recorded with their
+   scores. Deleting them would make gate quality unmeasurable forever.
 
 ---
 

@@ -1,6 +1,6 @@
 # Database Schema
 
-**PostgreSQL 16 + PostGIS 3.4** · 15 tables · Alembic migrations `0001` → `0003`
+**PostgreSQL 16 + PostGIS 3.4** · 16 tables · Alembic migrations `0001` → `0004`
 
 Run `docker compose up -d` then `python -m alembic upgrade head` from
 `intel_engine/`.
@@ -109,11 +109,46 @@ Never resolved by picking a winner. Kinds: `numeric_mismatch`, `date_mismatch`.
 
 ---
 
+## Measurement layer *(Sprint 3 addendum)*
+
+### `retrievals`
+One row per **(run, candidate)** — what was fetched, how it scored, what became
+of it. Retrieval facts are per-run, not per-document: the same URL fetched in two
+runs has two ranks, two gate scores, two outcomes, and `documents` had nowhere to
+put them.
+
+| Column | Notes |
+|---|---|
+| `run_id` FK, `ON DELETE CASCADE` | a retrieval event is meaningless without its run |
+| `document_id` FK, **nullable**, `ON DELETE SET NULL` | **null for rejected candidates** — they are never enriched, so no document exists. SET NULL so pruning the corpus never erases measurement history |
+| `rank` | position by relevance score, 1 = best |
+| `url`, `title`, `source_name` | on the row itself, so a rejected candidate is still fully described |
+| `query`, `search_terms` | the question asked, and the terms actually issued |
+| `gate_score`, `gate_status`, `gate_matched` | the deterministic score, its verdict, and *which* signal terms matched |
+| `content_chars` | length of extracted text; null when full text was never fetched |
+| `outcome` | `enriched` \| `not_enriched` |
+
+**Rejected candidates are the point.** Gate precision over time is unmeasurable
+if the discards are forgotten, and until now they were scored in memory and
+dropped.
+
+---
+
 ## Run layer
 
 ### `runs`
 v1 never persisted runs — `findings.run_id` pointed at nothing, so a completed
 run's history died with the process.
+
+**`metrics` (JSONB, Sprint 3 addendum)** — the whole per-run measurement record.
+It was computed every run and discarded when the response was sent, which made
+"is this improving?" unanswerable in principle. JSONB because the metric set is
+still moving; a run predating a metric **lacks the key** rather than reporting a
+misleading zero.
+
+`finish_run` had existed since Sprint 1 and was never called, so every real run
+read `running` forever with no source count or elapsed time. It is now invoked
+from the same `finally` that guarantees a terminal status.
 
 ### `source_analyses`
 **Renamed from `findings` in migration 0003.** The old name was wrong: this
@@ -135,6 +170,7 @@ Run-level consolidated synthesis. Provisioned, written from Sprint 5.
 | `0001` | initial schema + `CREATE EXTENSION postgis` |
 | `0002` | `published_date`, `licence`, `content_hash` index |
 | `0003` | rename `findings`→`source_analyses`; nine intelligence tables |
+| `0004` | `runs.metrics` JSONB; `retrievals` table — purely additive |
 
 **`0003` is hand-written.** `alembic revision --autogenerate` proposed altering
 `findings` in place — adding the claim columns and dropping `notes`/`brief`/

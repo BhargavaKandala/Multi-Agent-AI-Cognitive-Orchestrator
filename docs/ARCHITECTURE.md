@@ -114,7 +114,7 @@ intel_engine/
 
   storage/
     db.py             engine, pooling, actionable errors
-    models.py         15 tables
+    models.py         16 tables (incl. `retrievals`, Sprint 3 addendum)
     repositories.py   the only module that writes SQL
     migrate_sqlite.py one-time v1 import
 
@@ -153,6 +153,13 @@ Stated explicitly so nothing here is mistaken for a capability:
 * **Jev provider** — see `docs/DECISION_LAYER.md §7`.
 * **Quality / reward scoring** — Sprint 7.
 * **Multi-agent decomposition** — the graph is still research → analysis → critic.
+* **Evidence that the system is improving** — the *instrumentation* now exists
+  (`retrievals`, `runs.metrics`, `/api/metrics/trend`), but a trend across runs
+  that asked different questions is not a controlled comparison. A frozen
+  evaluation set is what would license the claim, and it is Sprint 9. Nothing in
+  this system trains or fine-tunes: model weights are fixed local files, so the
+  system improves by corpus growth and tuning, never by the model learning.
+  See `DEMO_RUNBOOK.md §2`.
 
 ---
 

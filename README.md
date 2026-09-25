@@ -20,6 +20,7 @@ broken, and the next action. Everything else is reference.
 | | |
 |---|---|
 | [`docs/STATE.md`](docs/STATE.md) | **the resume point** — current state, weaknesses, next step |
+| [`DEMO_RUNBOOK.md`](DEMO_RUNBOOK.md) | what metadata is recorded, how improvement is measured, where the leverage is, how to run the demo |
 | [`docs/ARCHITECTURE.md`](docs/ARCHITECTURE.md) | pipeline, invariants, module map, model roster |
 | [`docs/ARCHITECTURE_EVOLUTION.md`](docs/ARCHITECTURE_EVOLUTION.md) | the ten-sprint plan and the current→target delta |
 | [`docs/DATABASE.md`](docs/DATABASE.md) | schema, migrations, useful queries |

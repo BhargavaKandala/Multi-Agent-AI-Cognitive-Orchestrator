@@ -31,7 +31,8 @@ from intelligence.schemas import (ExtractedFinding,  # noqa: E402
                                   ExtractedRelationship, ExtractionResult)
 from storage.db import engine  # noqa: E402
 from storage.models import (contradictions, documents, entities,  # noqa: E402
-                            entity_aliases, findings, relationships)
+                            entity_aliases, findings, relationships,
+                            retrievals, runs)
 
 RESULTS: list[tuple[str, bool, str]] = []
 TEST_URL = "http://sprint3-test/"
@@ -62,6 +63,10 @@ def cleanup():
         conn.execute(delete(entity_aliases).where(
             entity_aliases.c.surface_form.like("T3X%")))
         conn.execute(delete(entities).where(entities.c.canonical_name.like("T3X%")))
+        # retrievals cascade from runs, but delete explicitly so the test does
+        # not depend on the FK behaviour it is partly there to verify.
+        conn.execute(delete(retrievals).where(retrievals.c.run_id.like("t3m_%")))
+        conn.execute(delete(runs).where(runs.c.run_id.like("t3m_%")))
 
 
 def main() -> int:
@@ -376,6 +381,72 @@ def main() -> int:
                                "government_body")
     check("three spellings resolve to ONE entity",
           first == second == third, f"{first}, {second}, {third}")
+
+    print("\n=== 12. Retrieval metadata and retained run metrics ===")
+    rid = "t3m_" + uuid.uuid4().hex[:8]
+    storage.begin_run(rid, query="t3m probe query")
+
+    with engine().connect() as conn:
+        row = conn.execute(select(runs.c.query, runs.c.status)
+                           .where(runs.c.run_id == rid)).first()
+    check("begin_run opens the record before any work",
+          row is not None and row[0] == "t3m probe query",
+          "a run that retrieves nothing must still leave a trace")
+
+    # Two candidates: one enriched into a document, one REJECTED by the gate.
+    # The rejected one is the whole point of this table.
+    written = storage.record_retrievals(rid, [
+        {"rank": 1, "title": "kept", "source_name": "UGC", "url": "http://t3m/a",
+         "gate_score": 0.81, "gate_status": "analysed", "gate_matched": ["policy"],
+         "content_chars": 4200, "outcome": "enriched", "query": "t3m probe query",
+         "search_terms": "education policy"},
+        {"rank": 2, "title": "refused", "source_name": "Noise", "url": "http://t3m/b",
+         "gate_score": 0.04, "gate_status": "dropped", "gate_matched": [],
+         "content_chars": None, "outcome": "not_enriched", "query": "t3m probe query",
+         "search_terms": "education policy"},
+    ])
+    check("both candidates recorded, kept and rejected alike", written == 2)
+
+    got = storage.retrieval_rows(run_id=rid)
+    check("retrieval rows read back", len(got) == 2)
+    dropped = [r for r in got if r["gate_status"] == "dropped"]
+    check("a REJECTED candidate is retained with its score",
+          len(dropped) == 1 and dropped[0]["gate_score"] == 0.04,
+          "gate precision over time is unmeasurable if discards are forgotten")
+    check("a rejected candidate needs no document row",
+          dropped[0]["document_id"] is None,
+          "it was never enriched, so there is nothing to point at")
+    check("it is still fully described without one",
+          bool(dropped[0]["url"] and dropped[0]["title"]))
+    check("filtering by gate_status works",
+          len(storage.retrieval_rows(run_id=rid, gate_status="dropped")) == 1)
+
+    storage.finish_run(rid, status="done", source_count=1, elapsed_s=12.5,
+                       metrics={"analysed": 1, "skipped": 1,
+                                "reasoning_calls_avoided": 1})
+    hist = [r for r in storage.run_history(limit=200) if r["run_id"] == rid]
+    check("finish_run closes the record", hist and hist[0]["status"] == "done",
+          "every real run in the table said 'running' forever before this")
+    check("per-run metrics survive the process",
+          hist[0]["metrics"].get("reasoning_calls_avoided") == 1,
+          "they were computed and discarded, so no trend was computable")
+    check("elapsed and source count are retained",
+          hist[0]["elapsed_s"] == 12.5 and hist[0]["source_count"] == 1)
+
+    # The distinction that keeps the trend honest.
+    rid2 = "t3m_" + uuid.uuid4().hex[:8]
+    storage.begin_run(rid2, query="t3m unmeasured")
+    storage.finish_run(rid2, status="done")
+    h2 = [r for r in storage.run_history(limit=200) if r["run_id"] == rid2]
+    check("a run with no metrics reports null, not zeroes",
+          h2 and h2[0]["metrics"] is None,
+          "'not measured' and 'measured as none' are different claims")
+
+    summary_stats = storage.retrieval_summary()
+    check("summary counts retrievals by gate status",
+          summary_stats["by_gate_status"].get("dropped", 0) >= 1)
+    check("summary separates measured runs from total runs",
+          summary_stats["runs_with_metrics"] <= summary_stats["runs_total"])
 
     cleanup()
     return summary()

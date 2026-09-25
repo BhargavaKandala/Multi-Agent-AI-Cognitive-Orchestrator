@@ -27,7 +27,7 @@ from .db import engine
 from .models import (briefs, chunks, contradictions, decisions, documents,
                      entities, entity_aliases, finding_entities,
                      finding_locations, findings, relationship_evidence,
-                     relationships, runs, source_analyses, sources)
+                     relationships, retrievals, runs, source_analyses, sources)
 
 # Columns `recent_documents` returns, in v1's order. The offline-fallback path in
 # api.py builds a ProcessedArticle from exactly these keys.
@@ -383,22 +383,164 @@ def corpus_stats() -> dict:
 
 # --- new in Sprint 1 (additive; nothing above depends on these) ------------
 
+def begin_run(run_id: str, *, query: str, task_type: str = "adhoc_query") -> None:
+    """Open a run record at the moment the run actually starts.
+
+    Previously the row was created as a side effect of `save_finding`, which
+    meant a run that retrieved nothing — or failed before analysis — left no
+    trace at all, and `runs.query` was never populated by anything. The question
+    asked is the most useful column in the table for later comparison, so it is
+    written first, not last.
+    """
+    with engine().begin() as conn:
+        conn.execute(
+            pg_insert(runs)
+            .values(run_id=run_id, query=query, task_type=task_type,
+                    status="running", started_at=_now())
+            .on_conflict_do_update(
+                index_elements=[runs.c.run_id],
+                set_={"query": query, "task_type": task_type},
+            )
+        )
+
+
 def finish_run(run_id: str, *, status: str, source_count: int | None = None,
-               elapsed_s: float | None = None) -> None:
-    """Close out a run record. Not yet wired into api.py — Sprint 6 owns the
-    run lifecycle. Provided now so the table is not write-only."""
+               elapsed_s: float | None = None,
+               metrics: dict | None = None) -> None:
+    """Close out a run record, retaining its metrics.
+
+    `metrics` is the whole per-run measurement record. It used to be computed and
+    then dropped when the HTTP response was sent, which is why no trend over
+    runs could be plotted: nothing survived to compare. Stored as JSONB so the
+    metric set can grow without a migration, and so a run predating a metric
+    lacks the key rather than reporting a misleading zero.
+    """
     with engine().begin() as conn:
         conn.execute(
             pg_insert(runs)
             .values(run_id=run_id, status=status, started_at=_now())
             .on_conflict_do_nothing(index_elements=[runs.c.run_id])
         )
-        conn.execute(
-            update(runs).where(runs.c.run_id == run_id).values(
-                status=status, source_count=source_count,
-                elapsed_s=elapsed_s, finished_at=_now(),
-            )
-        )
+        values = {
+            "status": status, "source_count": source_count,
+            "elapsed_s": elapsed_s, "finished_at": _now(),
+        }
+        if metrics is not None:
+            # json round-trip: metrics carries floats/ints only, but this also
+            # strips anything not JSON-serialisable rather than failing the run.
+            values["metrics"] = json.loads(json.dumps(metrics, default=str))
+        conn.execute(update(runs).where(runs.c.run_id == run_id).values(**values))
+
+
+def record_retrievals(run_id: str, rows: list[dict]) -> int:
+    """Record what this run fetched — including what it rejected.
+
+    One row per candidate. The rejected ones are the point: gate precision over
+    time is only measurable if the discards are written down, and until now they
+    were evaluated in memory and forgotten.
+
+    Returns the number of rows written. Never raises into the pipeline: losing a
+    measurement row must not fail a run that otherwise succeeded.
+    """
+    if not rows:
+        return 0
+    payload = []
+    for r in rows:
+        payload.append({
+            "run_id": run_id,
+            "document_id": r.get("document_id"),
+            "rank": r.get("rank"),
+            "url": r.get("url"),
+            "title": r.get("title"),
+            "source_name": r.get("source_name"),
+            "query": r.get("query"),
+            "search_terms": r.get("search_terms"),
+            "gate_score": r.get("gate_score"),
+            "gate_status": r.get("gate_status"),
+            "gate_matched": r.get("gate_matched"),
+            "content_chars": r.get("content_chars"),
+            "outcome": r.get("outcome"),
+            "retrieved_at": _now(),
+        })
+    with engine().begin() as conn:
+        conn.execute(insert(retrievals), payload)
+    return len(payload)
+
+
+def run_history(limit: int = 50) -> list[dict]:
+    """Completed runs, newest first, with their retained metrics.
+
+    This is the substrate for "is it getting better?". Runs with NULL metrics
+    predate measurement and are returned with `metrics: None` rather than {} so
+    the distinction between *not measured* and *measured as zero* survives.
+    """
+    with engine().connect() as conn:
+        rows = conn.execute(
+            select(runs.c.run_id, runs.c.query, runs.c.status,
+                   runs.c.source_count, runs.c.elapsed_s, runs.c.started_at,
+                   runs.c.finished_at, runs.c.metrics)
+            .order_by(runs.c.started_at.desc())
+            .limit(max(1, min(limit, 500)))
+        ).mappings().all()
+    out = []
+    for r in rows:
+        d = dict(r)
+        d["elapsed_s"] = float(d["elapsed_s"]) if d["elapsed_s"] is not None else None
+        for k in ("started_at", "finished_at"):
+            d[k] = d[k].isoformat() if d[k] else None
+        out.append(d)
+    return out
+
+
+def retrieval_rows(run_id: str | None = None, *, gate_status: str | None = None,
+                   limit: int = 100, offset: int = 0) -> list[dict]:
+    """Retrieval metadata, optionally scoped to one run or one gate outcome."""
+    q = select(retrievals).order_by(retrievals.c.retrieved_at.desc(),
+                                    retrievals.c.rank.asc())
+    if run_id:
+        q = q.where(retrievals.c.run_id == run_id)
+    if gate_status:
+        q = q.where(retrievals.c.gate_status == gate_status)
+    q = q.limit(max(1, min(limit, 500))).offset(max(0, offset))
+    with engine().connect() as conn:
+        rows = conn.execute(q).mappings().all()
+    out = []
+    for r in rows:
+        d = dict(r)
+        d["gate_score"] = float(d["gate_score"]) if d["gate_score"] is not None else None
+        d["retrieved_at"] = d["retrieved_at"].isoformat() if d["retrieved_at"] else None
+        out.append(d)
+    return out
+
+
+def retrieval_summary() -> dict:
+    """Corpus-wide retrieval behaviour: how much is fetched, how much survives."""
+    with engine().connect() as conn:
+        total = conn.execute(
+            select(func.count()).select_from(retrievals)).scalar() or 0
+        by_status = {
+            k: v for k, v in conn.execute(
+                select(retrievals.c.gate_status, func.count())
+                .group_by(retrievals.c.gate_status)).all()
+        }
+        by_source = {
+            k: v for k, v in conn.execute(
+                select(retrievals.c.source_name, func.count())
+                .group_by(retrievals.c.source_name)
+                .order_by(func.count().desc()).limit(15)).all()
+        }
+        runs_measured = conn.execute(
+            select(func.count()).select_from(runs)
+            .where(runs.c.metrics.isnot(None))).scalar() or 0
+        runs_total = conn.execute(
+            select(func.count()).select_from(runs)).scalar() or 0
+    return {
+        "total_retrievals": total,
+        "by_gate_status": by_status,
+        "by_source": by_source,
+        "runs_total": runs_total,
+        "runs_with_metrics": runs_measured,
+    }
 
 
 def save_brief(run_id: str, text: str, *, revisions: int = 0,

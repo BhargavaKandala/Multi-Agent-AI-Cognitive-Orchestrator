@@ -151,6 +151,15 @@ def _execute(run_id: str, query: str, count: int):
     handler below cannot leave a run polling indefinitely.
     """
     try:
+        # Open the run record before any work. It used to be created as a side
+        # effect of the first saved analysis, so a run that retrieved nothing —
+        # or failed early — left no trace, and `runs.query` was never written by
+        # anything at all.
+        store.begin_run(run_id, query=query)
+    except Exception:
+        pass        # the measurement record must never block the run
+
+    try:
         _workflow(run_id, query, count)
     except Exception as exc:
         _publish(run_id, status="error", stage="Run failed unexpectedly",
@@ -164,6 +173,23 @@ def _execute(run_id: str, query: str, count: int):
                 run["error"] = run.get("error") or (
                     "The run stopped before finishing. See the server log for the cause."
                 )
+            snapshot = dict(run) if run else {}
+
+        # Close the run in the same place that guarantees a terminal status.
+        # `finish_run` existed since Sprint 1 and was never called, which is why
+        # every real run in the table still said "running" and carried neither a
+        # source count nor an elapsed time. A history that cannot say which runs
+        # succeeded cannot support any claim about improvement over time.
+        try:
+            store.finish_run(
+                run_id,
+                status=snapshot.get("status") or "error",
+                source_count=snapshot.get("total"),
+                elapsed_s=snapshot.get("elapsed"),
+                metrics=snapshot.get("metrics"),
+            )
+        except Exception:
+            pass
         _prune_runs()
 
 
@@ -253,6 +279,52 @@ def _workflow(run_id: str, query: str, count: int):
 
     _publish(run_id, total=len(articles), fetch_ms=round(fetch_ms, 1),
              stage=f"Retrieved {len(articles)} unique sources")
+
+    # ---- retrieval metadata -------------------------------------------------
+    #
+    # What was fetched, how it scored, and what became of it — for EVERY
+    # candidate, including the ones the gate threw away. Those discards are the
+    # more informative half: without them, gate precision over time is not
+    # measurable, and until now they were scored in memory and forgotten.
+    #
+    # Written here rather than at the end of the run so that a run which fails
+    # during analysis still leaves a complete record of what it retrieved.
+    try:
+        enriched = {}
+        for art in articles:
+            if art.title:
+                enriched[art.title] = art
+        terms = " · ".join(plan.search_queries) if plan.search_queries else None
+        rows_meta = []
+        # report items arrive sorted best-score-first, so the index is the rank.
+        items = (rel_report or {}).get("items") or []
+        if not items:
+            # Offline fallback, or a path with no gate report: the articles are
+            # still real retrievals and are recorded without gate scores rather
+            # than being dropped from the record entirely.
+            items = [{"title": a.title, "source": a.source} for a in articles]
+        for i, item in enumerate(items, 1):
+            art = enriched.get(item.get("title"))
+            rows_meta.append({
+                "document_id": _document_id_for(art.doc_id) if art else None,
+                "rank": i,
+                "url": getattr(art, "url", None) or item.get("url"),
+                "title": item.get("title"),
+                "source_name": item.get("source"),
+                "query": query,
+                "search_terms": terms,
+                "gate_score": item.get("score"),
+                "gate_status": item.get("status"),
+                "gate_matched": item.get("matched"),
+                "content_chars": len(art.content or "") if art else None,
+                # Whether full text was actually fetched. Enriching only the
+                # winners is the main cost saving in retrieval, so it is worth
+                # being able to count.
+                "outcome": "enriched" if art else "not_enriched",
+            })
+        store.record_retrievals(run_id, rows_meta)
+    except Exception:
+        pass    # measurement must never fail a run that otherwise succeeds
 
     # Sprint 3 metrics. The goal is not "faster" — it is FEWER EXPENSIVE
     # REASONING CALLS WITHOUT LOSING IMPORTANT SOURCES, and that claim is only
@@ -854,6 +926,67 @@ def intelligence_decisions():
             "observed_routes": stats.get("decision_routes", {}),
             "decisions_recorded": stats.get("decisions", 0),
             "avg_latency_ms": stats.get("avg_decision_latency_ms")}
+
+
+@app.get("/api/retrievals", tags=["measurement"])
+def list_retrievals(run_id: str | None = None, gate_status: str | None = None,
+                    limit: int = 100, offset: int = 0):
+    """Retrieval metadata: what was fetched, how it scored, what became of it.
+
+    Includes the candidates that were REJECTED — filter `gate_status=dropped` to
+    see exactly what the gate refused and at what score.
+    """
+    _require_db()
+    return {
+        "summary": store.retrieval_summary(),
+        "items": store.retrieval_rows(run_id=run_id, gate_status=gate_status,
+                                      limit=limit, offset=offset),
+    }
+
+
+@app.get("/api/runs", tags=["measurement"])
+def list_runs(limit: int = 50):
+    """Run history with retained per-run metrics — the trend substrate.
+
+    Runs with `metrics: null` predate measurement (anything before the metrics
+    column existed, plus the 23 rows imported from the v1 store). That is
+    reported as null rather than as zeroes, because "not measured" and "measured
+    and found to be none" are different claims.
+    """
+    _require_db()
+    return {"runs": store.run_history(limit=limit)}
+
+
+@app.get("/api/metrics/trend", tags=["measurement"])
+def metrics_trend(metric: str = "analysed", limit: int = 50):
+    """One metric across completed runs, oldest first, ready to plot.
+
+    Deliberately thin. It reports the series and its endpoints; it does NOT
+    declare improvement. With a handful of runs over differing queries, any
+    trend line here is descriptive, not evidence — see `docs/MEASUREMENT.md`
+    for what would actually license that claim.
+    """
+    _require_db()
+    history = [r for r in store.run_history(limit=limit) if r.get("metrics")]
+    history.reverse()                       # oldest first, for plotting
+    series = [
+        {"run_id": r["run_id"], "started_at": r["started_at"],
+         "query": r["query"], "value": r["metrics"].get(metric)}
+        for r in history if r["metrics"].get(metric) is not None
+    ]
+    values = [s["value"] for s in series]
+    return {
+        "metric": metric,
+        "points": len(series),
+        "series": series,
+        "first": values[0] if values else None,
+        "last": values[-1] if values else None,
+        "mean": round(sum(values) / len(values), 3) if values else None,
+        # An explicit refusal to overclaim. Two points is a line, not a trend.
+        "interpretable": len(values) >= 10,
+        "note": ("Descriptive only. Runs differ in query, source count and "
+                 "corpus size, so this series is not a controlled comparison."),
+    }
 
 
 @app.get("/", include_in_schema=False)

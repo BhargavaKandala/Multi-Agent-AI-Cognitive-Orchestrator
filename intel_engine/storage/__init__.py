@@ -15,6 +15,7 @@ Nothing outside this package should import `models` or build its own SQL.
 from .db import DATABASE_URL, dispose, engine, explain_db_error, healthcheck
 from .repositories import (
     all_finding_rows,
+    begin_run,
     content_hash_exists,
     corpus_stats,
     doc_id_for,
@@ -30,6 +31,10 @@ from .repositories import (
     list_sources,
     recent_documents,
     recent_findings,
+    record_retrievals,
+    retrieval_rows,
+    retrieval_summary,
+    run_history,
     run_finding_rows,
     save_brief,
     save_finding,
@@ -43,7 +48,9 @@ __all__ = [
     # v1 contract — unchanged signatures and return shapes
     "doc_id_for", "upsert_document", "save_finding", "recent_documents", "stats",
     # new in Sprint 1
-    "finish_run", "save_brief",
+    "finish_run", "begin_run", "save_brief",
+    # new in Sprint 3 (addendum) — retrieval metadata + retained run metrics
+    "record_retrievals", "retrieval_rows", "retrieval_summary", "run_history",
     # new in Sprint 2 — the ingestion path
     "upsert_source", "source_ids", "ingest_document", "content_hash_exists",
     "corpus_stats",

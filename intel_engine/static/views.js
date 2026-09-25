@@ -704,6 +704,144 @@ const Views = (() => {
     },
   };
 
+  /* ======================================================================
+     SPRINT 3 (addendum) — retrieval metadata and measurement
+
+     What was fetched, how it scored, and what became of it — INCLUDING the
+     candidates the gate rejected. Those discards are the half that makes gate
+     precision measurable, and they were previously scored in memory and
+     forgotten. This view also states plainly what the numbers do NOT yet
+     support, because a trend across runs asking different questions is not a
+     controlled comparison.
+     ====================================================================== */
+
+  const GATE_BADGE = {
+    analysed: "badge-gov", near: "badge-dataset", spare: "badge-unknown",
+    fallback: "badge-news", dropped: "badge-unknown",
+  };
+
+  const Retrieval = {
+    state: { gate_status: "" },
+
+    async render(el) {
+      el.innerHTML = pageHeader({
+        title: "Retrieval",
+        sub: "What the engine fetched, how each candidate scored, and what became of it — including the ones it refused.",
+      }) + `<div id="rt-panel">${loading(6)}</div>`;
+      await this.load();
+    },
+
+    async load() {
+      const host = document.getElementById("rt-panel");
+      if (!host) return;
+      const qs = new URLSearchParams({ limit: "60" });
+      if (this.state.gate_status) qs.set("gate_status", this.state.gate_status);
+      let data, runs;
+      try {
+        [data, runs] = await Promise.all([
+          api("/api/retrievals?" + qs.toString()),
+          api("/api/runs?limit=40"),
+        ]);
+      } catch (e) {
+        host.innerHTML = panel({
+          body: errorState({ title: "Cannot load retrieval metadata", body: e.message }) });
+        return;
+      }
+
+      const s = data.summary || {};
+      const byStatus = s.by_gate_status || {};
+      const enriched = (data.items || []).filter(r => r.outcome === "enriched");
+      // A document analysed on a handful of characters means extraction failed
+      // silently. Worth surfacing, not burying — it costs a full reasoning pass
+      // and yields near-worthless findings.
+      const thin = enriched.filter(r => (r.content_chars || 0) < 400);
+
+      host.innerHTML =
+        metrics([
+          { label: "Candidates recorded", value: num(s.total_retrievals) },
+          { label: "Rejected by the gate", value: num(byStatus.dropped || 0),
+            note: "kept on purpose — precision is unmeasurable without them" },
+          { label: "Runs with metrics", value: `${num(s.runs_with_metrics)} / ${num(s.runs_total)}`,
+            note: "earlier runs predate measurement" },
+          { label: "Thin extractions", value: num(thin.length),
+            muted: thin.length === 0,
+            note: "analysed on under 400 characters" },
+        ]) +
+        (thin.length ? panel({
+          title: "Extraction may have failed silently",
+          note: `${thin.length} analysed on very little text`,
+          body: `<div class="doc-meta" style="margin-bottom:var(--s3)">
+              These were fetched and reasoned over, but almost no text was
+              extracted. Each costs a full reasoning pass and produces findings
+              worth little. This is visible only because retrieval metadata is
+              now recorded.
+            </div>` + thin.map(r => `<div class="ev-row">
+              <span class="ev-name">${esc(r.title || r.url || "untitled")}</span>
+              <span class="ev-n">${num(r.content_chars)} chars</span>
+            </div>`).join(""),
+        }) : "") +
+        panel({
+          title: "Candidates",
+          note: `${num((data.items || []).length)} shown`,
+          flush: true,
+          body: `<div class="filters">
+              ${["", "analysed", "near", "spare", "dropped"].map(v => `
+                <button class="chip${this.state.gate_status === v ? " on" : ""}"
+                        data-gate="${v}">${v ? esc(v) : "all"}</button>`).join("")}
+              <span class="filter-spacer">score is the deterministic gate, not a model</span>
+            </div>
+            <div class="table-wrap"><table>
+              <thead><tr>
+                <th class="num">#</th><th>Title</th><th>Source</th>
+                <th class="num">Score</th><th>Gate</th>
+                <th class="num">Chars</th><th>Query</th>
+              </tr></thead>
+              <tbody>${(data.items || []).map(r => `<tr>
+                <td class="num shrink">${r.rank ?? "—"}</td>
+                <td><span class="doc-title">${esc(r.title || "untitled")}</span></td>
+                <td class="shrink">${esc(r.source_name || "—")}</td>
+                <td class="num shrink">${r.gate_score == null ? "—" : r.gate_score.toFixed(2)}</td>
+                <td class="shrink"><span class="badge ${
+                  GATE_BADGE[r.gate_status] || "badge-unknown"}">${
+                  esc(r.gate_status || "—")}</span></td>
+                <td class="num shrink">${r.content_chars == null
+                  ? '<span class="none">not fetched</span>' : num(r.content_chars)}</td>
+                <td class="shrink"><span class="doc-meta">${esc(r.query || "—")}</span></td>
+              </tr>`).join("") || `<tr><td colspan="7">${
+                empty({ title: "No retrievals recorded yet",
+                        body: "Run a research question. Candidates are recorded as they are fetched, before analysis begins." })
+              }</td></tr>`}</tbody>
+            </table></div>`,
+        }) +
+        panel({
+          title: "Run history",
+          note: "the trend substrate",
+          body: `<div class="doc-meta" style="margin-bottom:var(--s3)">
+              Per-run metrics are retained from this sprint onward. Runs showing
+              <b>not measured</b> predate that — reported as absent rather than
+              as zero, because "not measured" and "measured as none" are
+              different claims. <b>This is instrumentation, not evidence:</b>
+              these runs asked different questions over a changing corpus, so the
+              series is descriptive. A frozen evaluation set is what would license
+              a claim of improvement.
+            </div>` +
+            ((runs.runs || []).slice(0, 12).map(r => `<div class="ev-row">
+              <span class="ev-name">${esc((r.query || r.run_id).slice(0, 70))}</span>
+              <span class="ev-n">${r.metrics
+                ? `${num(r.metrics.analysed ?? 0)} analysed`
+                : '<span class="none">not measured</span>'}</span>
+            </div>`).join("") || empty({ title: "No runs recorded" })),
+        });
+
+      host.querySelectorAll("[data-gate]").forEach(b => {
+        b.addEventListener("click", () => {
+          this.state.gate_status = b.dataset.gate;
+          this.load();
+        });
+      });
+    },
+  };
+
   return { Overview, Corpus, Sources, Analyses, Geography,
-           Findings, Entities, Relationships, Decisions };
+           Findings, Entities, Relationships, Decisions, Retrieval };
 })();

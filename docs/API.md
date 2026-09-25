@@ -130,6 +130,49 @@ hosted API and this project does not call it.
 
 ---
 
+## Measurement *(Sprint 3 addendum)*
+
+The substrate for "is this improving?". Before these, the pipeline computed a
+full metric record every run and discarded it when the response was sent — so
+the question was unanswerable in principle, not merely unanswered.
+
+### `GET /api/retrievals`
+`run_id`, `gate_status`, `limit`, `offset`.
+
+What was fetched, how it scored, and what became of it — for every candidate,
+**including the ones the gate rejected**. Filter `?gate_status=dropped` to see
+exactly what was refused and at what score. Rejected candidates carry
+`document_id: null` (never enriched) but keep their url, title and source.
+
+Returns `summary` (totals by gate status and by source, plus how many runs carry
+metrics at all) alongside `items`.
+
+### `GET /api/runs`
+Run history with retained per-run metrics.
+
+Runs with `metrics: null` **predate measurement** — that is reported as null
+rather than zeroes, because "not measured" and "measured and found to be none"
+are different claims.
+
+### `GET /api/metrics/trend`
+`metric` (default `analysed`), `limit`. One metric across completed runs, oldest
+first.
+
+Deliberately thin, and it **refuses to declare improvement**:
+
+```json
+{ "metric": "analysed", "points": 3, "first": 1, "last": 2, "mean": 1.667,
+  "interpretable": false,
+  "note": "Descriptive only. Runs differ in query, source count and corpus size,
+           so this series is not a controlled comparison." }
+```
+
+`interpretable` is false below ten points. A trend line over runs that asked
+different questions is not evidence; converting this into a claim needs a frozen
+evaluation set, which does not exist yet. See `DEMO_RUNBOOK.md §2.4`.
+
+---
+
 ## Errors
 
 `503` with an actionable message when the database is unreachable

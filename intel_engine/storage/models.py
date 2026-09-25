@@ -134,7 +134,67 @@ runs = Table(
            server_default=func.now()),
     Column("finished_at", DateTime(timezone=True)),
     Column("elapsed_s", Numeric(10, 2)),
+    # SPRINT 3 (addendum): the complete per-run metric record.
+    #
+    # The pipeline already computed all of this — retrieved, gate_kept, screened,
+    # analysed, skipped, per-stage seconds, findings_extracted, entities_created,
+    # reasoning_calls_avoided — and then DISCARDED it when the request ended. It
+    # existed only in the API response. That made "is this getting better?"
+    # unanswerable in principle, not merely unanswered: nothing was retained to
+    # compare one run against another.
+    #
+    # JSONB rather than columns because the metric set is still moving; a run
+    # from before a metric existed simply lacks the key, which is the honest
+    # representation of "not measured then" and is not the same as zero.
+    Column("metrics", JSONB),
     Index("ix_runs_started_at", "started_at"),
+)
+
+
+# --- retrievals ------------------------------------------------------------
+# One row per (run, candidate): what the system FETCHED and what it decided
+# about it, including the candidates it rejected.
+#
+# Two things made this necessary.
+#
+# 1. `documents` records what a document IS (url, title, publisher, dates,
+#    licence, hash) but almost nothing about how it was OBTAINED, and retrieval
+#    facts are per-RUN, not per-document: the same URL retrieved in two runs has
+#    two different ranks, two gate scores and two outcomes. There was nowhere to
+#    put them. `documents.first_query` was the only retrieval trace and it is
+#    write-once.
+#
+# 2. Rejected candidates were never recorded anywhere. They are the more
+#    informative half: gate precision over time is only measurable if you keep
+#    what the gate threw away.
+#
+# document_id is NULLABLE on purpose — a candidate that was scored and dropped
+# is never enriched or upserted, so it has no document. url/title/source_name
+# are stored on the row itself so a rejected candidate is still fully described.
+retrievals = Table(
+    "retrievals", metadata,
+    Column("retrieval_id", BigInteger, primary_key=True),
+    Column("run_id", String(32), ForeignKey("runs.run_id", ondelete="CASCADE"),
+           nullable=False),
+    Column("document_id", BigInteger,
+           ForeignKey("documents.document_id", ondelete="SET NULL"), nullable=True),
+    Column("rank", Integer),              # 1 = best relevance score in this run
+    Column("url", Text),
+    Column("title", Text),
+    Column("source_name", Text),
+    Column("query", Text),                # the question that triggered the run
+    Column("search_terms", Text),         # the planned terms actually issued
+    Column("gate_score", Numeric(6, 3)),  # deterministic relevance score
+    Column("gate_status", Text),          # analysed|near|spare|fallback|dropped
+    Column("gate_matched", JSONB),        # which signal terms matched
+    Column("content_chars", Integer),     # length of extracted text, 0 if none
+    Column("outcome", Text),              # analysed|screened_out|not_enriched
+    Column("retrieved_at", DateTime(timezone=True), nullable=False,
+           server_default=func.now()),
+    Index("ix_retrievals_run", "run_id"),
+    Index("ix_retrievals_document", "document_id"),
+    Index("ix_retrievals_status", "gate_status"),
+    Index("ix_retrievals_retrieved_at", "retrieved_at"),
 )
 
 
