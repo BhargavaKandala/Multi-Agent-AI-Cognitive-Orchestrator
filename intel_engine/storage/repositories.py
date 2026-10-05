@@ -432,6 +432,45 @@ def finish_run(run_id: str, *, status: str, source_count: int | None = None,
         conn.execute(update(runs).where(runs.c.run_id == run_id).values(**values))
 
 
+def finish_agent_run(run_id: str, *, status: str, elapsed_s: float | None = None,
+                     trace: dict | None = None, parent_run_id: str | None = None,
+                     metrics: dict | None = None) -> None:
+    """Close out a multi-agent run, retaining its trace.
+
+    Separate from `finish_run` because a multi-agent run has no `source_count`
+    -- it analyses stored chunks rather than fetched articles -- and forcing it
+    through the same signature would mean writing a meaningless zero there.
+    """
+    with engine().begin() as conn:
+        values = {"status": status, "elapsed_s": elapsed_s, "finished_at": _now()}
+        if trace is not None:
+            values["agent_trace"] = json.loads(json.dumps(trace, default=str))
+        if metrics is not None:
+            values["metrics"] = json.loads(json.dumps(metrics, default=str))
+        if parent_run_id is not None:
+            values["parent_run_id"] = parent_run_id
+        conn.execute(update(runs).where(runs.c.run_id == run_id).values(**values))
+
+
+def agent_runs(limit: int = 30) -> list[dict]:
+    """Multi-agent runs with their traces, newest first."""
+    with engine().connect() as conn:
+        rows = conn.execute(
+            select(runs.c.run_id, runs.c.query, runs.c.status, runs.c.elapsed_s,
+                   runs.c.started_at, runs.c.agent_trace, runs.c.metrics,
+                   runs.c.parent_run_id)
+            .where(runs.c.task_type == "multi_agent")
+            .order_by(runs.c.started_at.desc())
+            .limit(max(1, min(limit, 200)))).mappings().all()
+    out = []
+    for r in rows:
+        d = dict(r)
+        d["elapsed_s"] = float(d["elapsed_s"]) if d["elapsed_s"] is not None else None
+        d["started_at"] = d["started_at"].isoformat() if d["started_at"] else None
+        out.append(d)
+    return out
+
+
 def record_retrievals(run_id: str, rows: list[dict]) -> int:
     """Record what this run fetched — including what it rejected.
 

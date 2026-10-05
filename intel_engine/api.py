@@ -40,6 +40,7 @@ import domain
 import connectors
 import decision
 import retrieval
+import agents
 import intelligence
 
 # How many extra candidates to retrieve beyond `count` so the relevance gate has
@@ -130,6 +131,19 @@ class RunRequest(BaseModel):
         description="Number of articles to carry through the cognitive graph. "
                     "Default 2 keeps a local-CPU demo responsive.",
     )
+
+
+class ResearchRequest(BaseModel):
+    question: str = Field(
+        default="How is higher education funded and regulated in India?",
+        description="Research question for the multi-agent pipeline.",
+    )
+    max_subquestions: int = Field(
+        default=3, ge=1, le=5,
+        description="Fan-out cap. Each sub-question costs one reasoning call.")
+    parallel: bool = Field(
+        default=True,
+        description="Run the fan-out concurrently. Set false to compare timings.")
 
 
 class AskRequest(BaseModel):
@@ -1037,6 +1051,30 @@ def ask_corpus(request: AskRequest):
         "index": stats,
     })
     return payload
+
+
+@app.post("/api/research", tags=["agents"])
+def multi_agent_research(request: ResearchRequest):
+    """Multi-agent research over the stored corpus — Sprint 6.
+
+    plan → (research + analyse) per sub-question → verify → synthesise.
+
+    Two of the five agents call **no model at all**: the researcher (retrieval is
+    arithmetic) and the verifier (what counts as adequately sourced must not
+    itself be a guess). The response carries the full agent trace — every step,
+    its model, its duration, and whether it failed.
+
+    The graph is a DAG with a capped fan-out, so it cannot loop. Every agent is
+    wrapped: one failing degrades the run rather than hanging it.
+
+    `verification.grounded` states that every assertion resolves to a supplied
+    passage. It is a claim about **sourcing, not truth**.
+    """
+    _require_db()
+    question = screen_input(request.question)
+    return agents.research(question, parallel=request.parallel,
+                           max_subquestions=request.max_subquestions,
+                           run_id=uuid.uuid4().hex[:12])
 
 
 @app.get("/api/retrievals", tags=["measurement"])

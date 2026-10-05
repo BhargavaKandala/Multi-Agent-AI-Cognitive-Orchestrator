@@ -130,6 +130,44 @@ hosted API and this project does not call it.
 
 ---
 
+## Agents *(Sprint 6)*
+
+### `POST /api/research` — multi-agent research over the corpus
+```json
+{ "question": "Which bodies regulate higher education in India?",
+  "max_subquestions": 3, "parallel": true }
+```
+
+`plan → (research + analyse) per sub-question → verify → synthesise`.
+
+**Two of the five agents call no model**: the researcher (retrieval is
+arithmetic) and the verifier (what counts as adequately sourced must not itself
+be a guess).
+
+| Field | Meaning |
+|---|---|
+| `answer` | the synthesised answer, citations renumbered **globally** |
+| `citations[]` | each with document, url, source, authority tier |
+| `sub_questions[]`, `sub_answers[]` | the decomposition and each result |
+| `verification` | see below — deterministic |
+| `trace` | every agent: role, model, duration, ok/failed |
+| `parallel`, `elapsed_s` | whether the fan-out overlapped, and wall clock |
+
+**`verification.outcome`** is one of `grounded`, `answer_not_fully_sourced`,
+`evidence_insufficient`, `no_evidence_in_corpus`, `no_answer`. `answered` and
+`grounded` are reported separately, because an empty answer trivially contains
+no bad citations — the first real run reported `grounded: true` for a run that
+answered nothing, and that is now impossible.
+
+`grounded` means every assertion resolves to a supplied passage **and** an
+answer exists. It is a claim about **sourcing, not truth**.
+
+The graph is a DAG with a capped fan-out, so it cannot loop. Every agent is
+wrapped: one failing degrades the run rather than hanging it. Traces persist to
+`runs.agent_trace`.
+
+---
+
 ## Retrieval *(Sprints 4-5)*
 
 ### `POST /api/ask` — RAG over the accumulated corpus

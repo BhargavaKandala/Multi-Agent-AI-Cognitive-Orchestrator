@@ -1,6 +1,6 @@
 # Architecture
 
-**Current state:** v2 Sprint 5 — RAG over a persistent intelligence layer
+**Current state:** v2 Sprint 6 — multi-agent research over a persistent intelligence layer
 **Branch:** `sprint-3-intelligence` · **Stable demo:** `main` (v1.0.2)
 
 ---
@@ -25,6 +25,23 @@ QUERY → RETRIEVE → CLASSIFY → ANALYSE → EXTRACT → NORMALISE → STORE
 | VERIFY | `intelligence/corroborate.py` | **no** |
 | ANSWER | `engine.synthesize_across_sources` | LLM |
 | *ask* | `retrieval/rag.py` + `/api/ask` | LLM — answers from the stored corpus; citations validated deterministically |
+
+**A second path exists as of Sprint 6** (`POST /api/research`), and the reason it
+is separate is economic: its fan-out runs over the **indexed corpus**, where a
+sub-question costs seconds, not over fresh web analysis, where a document costs
+~150s.
+
+```
+PLAN → (RESEARCH + ANALYSE) x N → VERIFY → SYNTHESISE
+```
+
+| Stage | Owner | Model? |
+|---|---|---|
+| PLAN | `agents/planner.py` | SLM — decompose into sub-questions |
+| RESEARCH | `agents/researcher.py` | **no** — retrieval is arithmetic |
+| ANALYSE | `agents/analyst.py` | LLM — answer one sub-question |
+| VERIFY | `agents/verifier.py` | **no** — count what is and is not sourced |
+| SYNTHESISE | `agents/synthesiser.py` | LLM — combine, citations renumbered globally |
 
 ---
 
@@ -113,6 +130,15 @@ intel_engine/
     persist.py        writes with every reference resolved
     corroborate.py    source counting, syndication detection, contradictions
 
+  agents/             ← Sprint 6
+    base.py           agent contract: failure isolation + trace — cannot raise
+    planner.py        decompose the question (SLM)
+    researcher.py     retrieve evidence — NO MODEL
+    analyst.py        answer one sub-question (LLM)
+    verifier.py       deterministic sourcing check — NO MODEL
+    synthesiser.py    combine, renumbering citations globally (LLM)
+    graph.py          DAG assembly, bounded fan-out, measured parallelism
+
   retrieval/          ← Sprints 4-5
     chunker.py        deterministic splitting — NO MODEL
     embed.py          local embeddings via Ollama (CPU-pinned)
@@ -128,8 +154,8 @@ intel_engine/
     migrate_sqlite.py one-time v1 import
 
   static/             zero-dependency dashboard (ui.js / views.js / app.js)
-  migrations/         Alembic, 0001 → 0005
-  tests/              four executable suites (Sprint 4 covers 4 and 5)
+  migrations/         Alembic, 0001 → 0006
+  tests/              five executable suites (Sprint 4 covers 4 and 5)
 ```
 
 ---
@@ -163,7 +189,10 @@ Stated explicitly so nothing here is mistaken for a capability:
   model-derived and labelled as such. The Regions route says so.
 * **Jev provider** — see `docs/DECISION_LAYER.md §7`.
 * **Quality / reward scoring** — Sprint 7.
-* **Multi-agent decomposition** — the graph is still research → analysis → critic.
+* **Multi-agent decomposition inside `/api/run`** — `POST /api/research` is the
+  five-role pipeline, but `/api/run` still uses the v1 two-node graph over
+  freshly fetched articles. Unifying them is deliberately not done: the agent
+  fan-out is affordable only over the indexed corpus.
 * **Evidence that the system is improving** — the *instrumentation* now exists
   (`retrievals`, `runs.metrics`, `/api/metrics/trend`), but a trend across runs
   that asked different questions is not a controlled comparison. A frozen

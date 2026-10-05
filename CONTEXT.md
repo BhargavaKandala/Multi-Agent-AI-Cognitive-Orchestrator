@@ -68,6 +68,44 @@ Future work attaches at these three seams and nowhere else.
 ## 7. Change Log
 Every structural edit is recorded here. Newest first.
 
+### v2 Sprint 6 — 2026-10-02 · Specialised multi-agent architecture (migration `0006`)
+
+`agents/` — five roles, each its own module, prompt and output contract:
+planner (SLM), researcher (**no model**), analyst (LLM), verifier (**no model**),
+synthesiser (LLM). `graph.py` assembles them; `POST /api/research` exposes it.
+
+- **The fan-out is over the INDEXED CORPUS, not fresh web analysis.** That is
+  what makes multi-agent affordable here: a sub-question costs seconds against
+  stored chunks, where a fresh document costs ~150s. Decomposing into full web
+  runs would have made the system slower, not more capable — and the roadmap's
+  "three tasks in parallel" conflicts with this machine's measured
+  `MAX_CONCURRENT_RUNS=1`.
+- **Parallelism measured rather than assumed:** 135.8s of agent time inside
+  82.1s of wall clock on a 3-way fan-out. The overlap is real, which contradicted
+  the expectation that one Ollama daemon would serialise everything.
+- **Citations renumbered globally before the model sees them.** Each sub-answer
+  numbered from 1 independently, so `[1]` was ambiguous across them; unrenumbered,
+  the final answer's citations would point at the wrong sources *and still look
+  valid*. Renumbering by chunk identity also collapses one passage cited by two
+  sub-answers into a single number.
+- **Bounded by construction** — a DAG with a capped fan-out, no back edge.
+  **Failure-isolated** — every agent call goes through a wrapper that cannot
+  raise; a failed planner falls back to the question as asked.
+- **Traces persist** (`runs.agent_trace`, `runs.parent_run_id`). Returning a
+  trace and keeping nothing is exactly the defect 0004 fixed for metrics.
+
+**Found in its own verdict logic, by the first real run:** `grounded: true` was
+reported for a run that answered nothing — an empty answer trivially contains no
+bad citations. `answered` is now separate from `grounded`, and `outcome` names
+the result (`grounded` / `answer_not_fully_sourced` / `evidence_insufficient` /
+`no_evidence_in_corpus` / `no_answer`) so no reader has to infer it.
+
+**Also confirmed, not a bug:** the agents refuse on sub-questions that `/api/ask`
+also refuses — both paths agree. The refusals are the corpus being thin, not the
+pipeline misbehaving.
+
+Suites: 31/31, 67/67, 77/77, 66/66, and **52/52** for Sprint 6.
+
 ### v2 Sprints 4-5 — 2026-09-25 · Semantic retrieval and RAG (migration `0005`)
 
 **Sprint 4 — the index.** Documents are chunked deterministically (no model:

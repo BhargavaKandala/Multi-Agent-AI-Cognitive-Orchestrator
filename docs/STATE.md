@@ -7,7 +7,7 @@ read this first and nothing else.
 `CONTEXT.md` is history. `ARCHITECTURE_EVOLUTION.md` is the plan. **This file is
 the present tense.**
 
-*Last verified: 2026-09-25, against a running stack.*
+*Last verified: 2026-10-02, against a running stack.*
 
 ---
 
@@ -39,7 +39,7 @@ has no advantage over asking a model directly.
 
 ## 2. Where it actually is
 
-**Sprint 5 of 10 complete.** Branch `sprint-3-intelligence`; `main` holds the
+**Sprint 6 of 10 complete.** Branch `sprint-3-intelligence`; `main` holds the
 stable v1.0.2 demo.
 
 | # | Sprint | State |
@@ -49,7 +49,7 @@ stable v1.0.2 demo.
 | 3 | Entity modelling + intelligence layer | **done** |
 | 4 | Vector store & embeddings | **done** |
 | 5 | RAG integration | **done** |
-| 6 | Specialised multi-agent graph | not started |
+| 6 | Specialised multi-agent graph | **done** |
 | 7 | Verifier / evaluation loop | not started |
 | 8 | Maps, statistics, source exploration | not started |
 | 9 | Dataset generation | not started |
@@ -57,15 +57,23 @@ stable v1.0.2 demo.
 
 The pipeline that runs today:
 
+Two paths now exist, and the difference matters:
+
 ```
-QUERY → RETRIEVE → CLASSIFY → ANALYSE → EXTRACT → NORMALISE → STORE
-      → RETRIEVE → VERIFY → ANSWER
+/api/run      QUERY → RETRIEVE → CLASSIFY → ANALYSE → EXTRACT → NORMALISE
+              → STORE → VERIFY → ANSWER                        (~8 min, fetches the web)
+
+/api/research PLAN → (RESEARCH + ANALYSE)xN → VERIFY → SYNTHESISE
+                                                 (~45-90s, reads the stored corpus)
+
+/api/ask      RETRIEVE → ANSWER                  (~40-60s, single question)
 ```
 
-**Live dataset:** 41 documents · 49 source analyses · 16 claims · 27 runs ·
-54 embedded chunks across 31 documents.
+**Live dataset** (verified 2026-10-02): 42 documents · 51 source analyses ·
+23 claims · 29 runs · 54 embedded chunks across 34 documents · 12 entities ·
+8 relationships.
 
-**Tests:** Sprint 1 **31/31** · Sprint 2 **67/67** · Sprint 3 **77/77** · Sprints 4+5 **66/66**.
+**Tests:** Sprint 1 **31/31** · Sprint 2 **67/67** · Sprint 3 **77/77** · Sprints 4+5 **66/66** · Sprint 6 **52/52**.
 No test calls a model — anything a model would decide is stubbed, so a suite
 never changes its verdict based on what a model said that day.
 
@@ -132,6 +140,34 @@ in a prompt:
    whole claim is traceability is worse than none.
 3. **Refusal is a legitimate answer.** Verified: an unanswerable question
    returned `refused: true` with zero citations instead of inventing one.
+
+---
+
+### Sprint 6 — specialised multi-agent architecture (migration `0006`)
+
+`POST /api/research`: plan → (research + analyse) per sub-question → verify →
+synthesise. Five roles in `agents/`, each with its own prompt and contract.
+**Two call no model**: the researcher and the verifier.
+
+* **Bounded by construction.** A DAG with a capped fan-out — no back edge, so no
+  loop to cap. v1's analysis graph does cycle and needs a revision limit.
+* **Failure isolation.** Every agent goes through a wrapper that cannot raise.
+  One failure degrades the run; the planner failing falls back to researching
+  the question as asked.
+* **Citations renumbered globally.** Each sub-answer numbered its own passages
+  from 1, so three sub-answers all had a `[1]` meaning different documents.
+  Renumbering by chunk identity also collapses a passage cited twice into one
+  number instead of presenting one source as two.
+* **Parallelism measured, not assumed.** 135.8s of agent time in 82.1s of wall
+  clock on a 3-way fan-out — the overlap is real, which contradicted the
+  expectation that one Ollama daemon would fully serialise it.
+* **Traces persist** to `runs.agent_trace` with per-role timing. Returning a
+  trace and keeping nothing is the defect migration 0004 fixed for metrics.
+
+**A defect this sprint found in its own verdict logic:** the first real run
+reported `grounded: true` having answered nothing, because an empty answer
+trivially has no bad citations. `answered` is now separate from `grounded`, and
+`outcome` names what happened without the reader having to infer it.
 
 ---
 
@@ -212,12 +248,17 @@ Full setup, model creation and troubleshooting: `docs/DEVELOPMENT.md`.
 
 ## 6. The next action
 
-**Grow the corpus. It needs no new code and it now blocks three things.**
+**Grow the corpus. It needs no new code and it now blocks four things.**
 
-Semantic retrieval, corroboration and contradiction detection are all built,
-tested and starved: 41 documents, every claim single-sourced, most documents
-yielding a single chunk. None of them can be *evaluated* at this size, so
-building more on top of them is building on an unmeasured foundation.
+Semantic retrieval, corroboration, contradiction detection and now the
+multi-agent pipeline are all built, tested and starved: 42 documents, every
+claim single-sourced, most documents yielding a single chunk. None can be
+*evaluated* at this size, so building more on top is building on an unmeasured
+foundation.
+
+Sprint 6 demonstrated this directly: the agents refuse most sub-questions
+because the corpus genuinely does not contain the detail they ask for. The
+pipeline is behaving correctly; the archive is thin.
 
 ```bash
 venv\Scripts\python.exe -m ingest --limit 20      # broaden the corpus
@@ -228,9 +269,10 @@ Worth doing alongside it: raise `FULLTEXT_CHARS` from 2,000 on a few documents
 and measure what it costs in run time versus what it gains in finding quality.
 It is one environment variable and currently caps everything downstream.
 
-**Then Sprint 5 — RAG.** The retrieval half is now in place; Sprint 5 feeds
-retrieved chunks back into the answer so the model reasons over the accumulated
-corpus rather than only over the current run's articles.
+**Then Sprint 7 — the evaluation loop.** Agent-level timing now persists in
+`runs.agent_trace`, which is the substrate Sprint 7 needs. The missing piece is
+still a frozen evaluation set: without one, no scoring loop can tell improvement
+from variance.
 
 Still unwritten from the Sprint 3 brief: the final engineering report and the
 demo script. `DEMO_RUNBOOK.md` now covers most of what the demo script needed.

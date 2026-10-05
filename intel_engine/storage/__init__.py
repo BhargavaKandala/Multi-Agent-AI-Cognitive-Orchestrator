@@ -15,6 +15,7 @@ Nothing outside this package should import `models` or build its own SQL.
 from .db import DATABASE_URL, dispose, engine, explain_db_error, healthcheck
 from .repositories import (
     all_finding_rows,
+    agent_runs,
     begin_run,
     chunk_stats,
     content_hash_exists,
@@ -22,6 +23,7 @@ from .repositories import (
     doc_id_for,
     documents_needing_chunks,
     embedded_chunks,
+    finish_agent_run,
     finish_run,
     ingest_document,
     finding_provenance,
@@ -57,6 +59,8 @@ __all__ = [
     "record_retrievals", "retrieval_rows", "retrieval_summary", "run_history",
     # new in Sprint 4 — chunking and semantic retrieval
     "save_chunks", "documents_needing_chunks", "embedded_chunks", "chunk_stats",
+    # new in Sprint 6 — multi-agent runs and their traces
+    "finish_agent_run", "agent_runs",
     # new in Sprint 2 — the ingestion path
     "upsert_source", "source_ids", "ingest_document", "content_hash_exists",
     "corpus_stats",

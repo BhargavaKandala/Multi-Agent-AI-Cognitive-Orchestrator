@@ -165,7 +165,17 @@ runs = Table(
     # from before a metric existed simply lacks the key, which is the honest
     # representation of "not measured then" and is not the same as zero.
     Column("metrics", JSONB),
+    # SPRINT 6. A multi-agent run decomposes into sub-questions; this is where a
+    # future sprint records each as its own run. SET NULL rather than CASCADE so
+    # deleting a parent never silently erases its children's measurements.
+    Column("parent_run_id", String(32),
+           ForeignKey("runs.run_id", ondelete="SET NULL"), nullable=True),
+    # The agent trace as returned: every agent, its model, duration, and whether
+    # it failed. Kept for the same reason `metrics` is -- an in-memory-only trace
+    # vanishes, and agent-level timing is what Sprint 7's evaluation loop needs.
+    Column("agent_trace", JSONB),
     Index("ix_runs_started_at", "started_at"),
+    Index("ix_runs_parent", "parent_run_id"),
 )
 
 

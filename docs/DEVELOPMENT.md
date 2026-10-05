@@ -80,7 +80,7 @@ firing mid-demo competes with local inference for the same cores.
 
 ## 3. Tests
 
-Four executable suites. Plain scripts rather than pytest — this project has no
+Five executable suites. Plain scripts rather than pytest — this project has no
 test runner, and adding one is a separate decision. Each exits non-zero on
 failure, so they wire into CI unchanged.
 
@@ -89,10 +89,11 @@ cd intel_engine
 venv\Scripts\python.exe -m tests.test_sprint1_storage       # 31 checks
 venv\Scripts\python.exe -m tests.test_sprint2_ingestion     # 67 checks
 venv\Scripts\python.exe -m tests.test_sprint3_intelligence  # 77 checks
-venv\Scripts\python.exe -m tests.test_sprint4_retrieval     # 38 checks
+venv\Scripts\python.exe -m tests.test_sprint4_retrieval     # 66 checks (4 and 5)
+venv\Scripts\python.exe -m tests.test_sprint6_agents        # 52 checks
 ```
 
-Sprints 1, 3 and 4 need the database up. **No test calls a model** — everything a
+Sprints 1, 3 and 4 need the database up; Sprint 6 does not. **No test calls a model** — everything a
 model would decide is stubbed, so the suites test what the *code* guarantees and
 do not change their verdict based on what a model says on the day.
 
