@@ -2,13 +2,64 @@
 
 ---
 
-## 1. Prerequisites
+## 1. Requirements
 
-| | |
-|---|---|
-| Python | 3.12, with the venv at `intel_engine/venv` |
-| Docker Desktop | for PostgreSQL + PostGIS |
-| Ollama | local models, OpenAI-compatible on `:11434` |
+Written tersely on purpose — each line is a fact you need before the thing runs,
+not a tour.
+
+**The project.** You're building an autonomous research-intelligence platform;
+all ten sprints now have code, 506 tests pass across nine suites, and everything
+is committed and pushed. The archive is the binding constraint: 42 documents
+capped at 2,000 characters each, which is what blocks the map and the
+fine-tuning run. Next session: grow the corpus with `ingest --limit 20`.
+
+**Runtime.** Python 3.12 with the venv at `intel_engine/venv`; Windows with
+PowerShell as the shell (the Bash tool takes POSIX syntax, PowerShell does not —
+they are not interchangeable); Docker Desktop for the database; Ollama serving
+local models OpenAI-compatibly on `:11434`. No Node, no npm, **no build step** —
+`npm run build` does not exist and would error.
+
+**Models.** Four, all local, all CPU-pinned: `llama3.2-3b-cpu` for the frequent
+cheap work (planning, screening, extraction), `llama3-cpu` for judgement and
+prose, `moondream-cpu` for reading lead images, `nomic-embed-cpu` for search.
+Every one needs `num_gpu 0` because this machine's CUDA runner reports an
+invalid kernel image for the card and any model that tries to offload crashes
+the run; that is not a preference, it is the constraint everything else routes
+around. Build them from the Modelfiles below — the stock variants will crash.
+
+**Database.** PostgreSQL 16 with PostGIS 3.4, in Docker, 18 tables, migrations
+`0001` → `0008`. Run `alembic upgrade head` before the server; it is idempotent
+and safe every time. Data lives in a named Docker volume
+(`docker volume ls` to find it — the name is derived from the project folder),
+so stopping or even removing the container loses nothing.
+
+**Dependencies.** Pure-Python wherever possible, because Windows Smart App
+Control on this machine blocks compiled extensions *dynamically* — `lxml` and
+`_uuid_utils` have both been revoked mid-session after importing cleanly the
+same day. **Verify any new dependency imports before writing code against it.**
+Deliberately absent and staying absent: `chromadb` and `numpy` (measured: 51
+packages, 10 compiled, and it bumps pydantic/uvicorn under a running service),
+`pyarrow` via the `datasets` library, and `torch`/`unsloth` (training is offline
+on rented hardware by design).
+
+**Configuration.** Copy `.env.example` to `.env` in the project root; the
+defaults work and only `NEWS_API_KEY` is needed for fetching news. Two values
+not to change casually: `EXTRACTOR_MODEL` must stay on the 3B (the 8B was
+measured slower *and* worse — §5), and `FULLTEXT_CHARS=2000` is the single
+cheapest quality lever in the system, currently capping analysis and retrieval
+alike.
+
+**Operational limits.** One web-fetching run at a time — two on a
+processor-only box contend for the same cores and both crawl, so `/api/run`
+returns `429` rather than pretending otherwise. Warm the models with one
+throwaway query first; the first run of the day pays a cold-load tax that has
+been measured at 150s on the planner alone. Budget roughly 8 minutes for a
+two-source `/api/run`, 45–90 seconds for `/api/research`, 40–60 for `/api/ask`.
+
+**Not required.** A GPU (for inference — it is required for Sprint 10 training,
+which is why that is blocked), a network connection for `/api/ask` and
+`/api/research`, any API key at all for the local-only paths, and any build
+tooling whatsoever.
 
 ### Models
 
@@ -80,26 +131,34 @@ firing mid-demo competes with local inference for the same cores.
 
 ## 3. Tests
 
-Five executable suites. Plain scripts rather than pytest — this project has no
-test runner, and adding one is a separate decision. Each exits non-zero on
-failure, so they wire into CI unchanged.
+Nine executable suites, 506 checks. Plain scripts rather than pytest — this
+project has no test runner and adding one is a separate decision. Each exits
+non-zero on failure, so they wire into CI unchanged.
 
 ```bash
 cd intel_engine
-venv\Scripts\python.exe -m tests.test_sprint1_storage       # 31 checks
-venv\Scripts\python.exe -m tests.test_sprint2_ingestion     # 67 checks
-venv\Scripts\python.exe -m tests.test_sprint3_intelligence  # 77 checks
-venv\Scripts\python.exe -m tests.test_sprint4_retrieval     # 66 checks (4 and 5)
-venv\Scripts\python.exe -m tests.test_sprint6_agents        # 52 checks
+venv\Scripts\python.exe -m tests.test_sprint1_storage       #  31 checks
+venv\Scripts\python.exe -m tests.test_sprint2_ingestion     #  67 checks
+venv\Scripts\python.exe -m tests.test_sprint3_intelligence  #  77 checks
+venv\Scripts\python.exe -m tests.test_sprint4_retrieval     #  66 checks (4 and 5)
+venv\Scripts\python.exe -m tests.test_sprint6_agents        #  52 checks
+venv\Scripts\python.exe -m tests.test_sprint7_scoring       #  45 checks
+venv\Scripts\python.exe -m tests.test_sprint8_geo_analytics #  46 checks
+venv\Scripts\python.exe -m tests.test_sprint9_dataset       #  57 checks
+venv\Scripts\python.exe -m tests.test_sprint10_finetune     #  65 checks
 ```
 
-Sprints 1, 3 and 4 need the database up; Sprint 6 does not. **No test calls a model** — everything a
-model would decide is stubbed, so the suites test what the *code* guarantees and
-do not change their verdict based on what a model says on the day.
+Sprints 1, 3, 4, 8 and 9 need the database up; 6, 7 and 10 do not.
 
-They create rows under dedicated prefixes (`t1_`, `sprint2-test`, `t3_`) and
-clean up after themselves. Point `DATABASE_URL` at a scratch database if you
-care about the contents.
+**No test calls a model.** Everything a model would decide is stubbed, so the
+suites test what the *code* guarantees and never change their verdict based on
+what a model happened to say that day. That is also why the Sprint 9 leakage
+check runs against 40 synthetic documents rather than the live corpus — the real
+corpus refuses to split, so it could never exercise the path that leaks.
+
+They create rows under dedicated prefixes (`t1_`, `sprint2-test`, `t3_`,
+`t3m_`, `sprint4-test`, `t9-probe`) and clean up after themselves. Point
+`DATABASE_URL` at a scratch database if you care about the contents.
 
 ---
 
