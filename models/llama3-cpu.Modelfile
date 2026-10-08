@@ -1,0 +1,28 @@
+# The 8B reasoning model, pinned to the processor.
+#
+# Used for the jobs where quality of judgement matters: writing each article's
+# brief, fact-checking it, and writing the final combined answer.
+#
+# WHY A CUSTOM VERSION INSTEAD OF PLAIN `llama3`:
+#
+#   * `num_gpu 0` forces it onto the processor. The graphics driver on this
+#     machine is broken for AI work — the CUDA kernel image is invalid for the
+#     card — so any model that tries to use the card crashes the whole run.
+#   * `num_thread 8` matches the 8 real processor cores. Using all 16 logical
+#     cores measurably makes it SLOWER, not faster.
+#   * `num_ctx 4096` is enough for one article plus the instructions. Larger
+#     costs memory and time for no benefit, because documents are capped at
+#     2,000 characters anyway.
+#
+# These values are not guesses — they are what has been running.
+#
+# Build it once:
+#   ollama pull llama3
+#   ollama create llama3-cpu -f models/llama3-cpu.Modelfile
+
+FROM llama3
+
+PARAMETER num_gpu 0
+PARAMETER num_thread 8
+PARAMETER num_ctx 4096
+PARAMETER num_keep 24

@@ -1,0 +1,30 @@
+# The 3B model, pinned to the processor.
+#
+# Used for the high-frequency jobs: turning your question into search terms,
+# screening documents, and pulling facts out of them. These happen many times
+# per run, so the cheaper model matters here more than anywhere else.
+#
+# A BIGGER MODEL WAS TESTED HERE AND WAS WORSE. Measured over three trials, the
+# 8B was slower at planning (5.8 seconds against 3.0) AND produced a worse plan:
+# it broke a topic into vague general terms where the 3B kept it whole, which
+# starved the relevance filter down to one source out of three. Fact extraction
+# came out identical for 2.6 times the time. Do not "upgrade" this.
+# See docs/DEVELOPMENT.md.
+#
+# WHY A CUSTOM VERSION INSTEAD OF PLAIN `llama3.2:3b`:
+#
+#   * `num_gpu 0` forces it onto the processor. The graphics driver here is
+#     broken for AI work, and any model that tries to use the card crashes.
+#   * `num_thread 8` matches the 8 real cores. All 16 logical cores is slower.
+#   * `num_ctx 4096` fits one document plus instructions.
+#
+# Build it once:
+#   ollama pull llama3.2:3b
+#   ollama create llama3.2-3b-cpu -f models/llama3.2-3b-cpu.Modelfile
+
+FROM llama3.2:3b
+
+PARAMETER num_gpu 0
+PARAMETER num_thread 8
+PARAMETER num_ctx 4096
+PARAMETER num_keep 24

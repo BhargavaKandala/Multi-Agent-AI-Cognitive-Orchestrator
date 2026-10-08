@@ -27,7 +27,8 @@ from .db import engine
 from .models import (briefs, chunks, contradictions, decisions, documents,
                      entities, entity_aliases, finding_entities,
                      finding_locations, findings, relationship_evidence,
-                     relationships, retrievals, runs, source_analyses, sources)
+                     evaluations, relationships, retrievals,
+                     runs, source_analyses, sources)
 
 # Columns `recent_documents` returns, in v1's order. The offline-fallback path in
 # api.py builds a ProcessedArticle from exactly these keys.
@@ -430,6 +431,107 @@ def finish_run(run_id: str, *, status: str, source_count: int | None = None,
             # strips anything not JSON-serialisable rather than failing the run.
             values["metrics"] = json.loads(json.dumps(metrics, default=str))
         conn.execute(update(runs).where(runs.c.run_id == run_id).values(**values))
+
+
+def save_evaluation(run_id: str, ev_dict: dict) -> int:
+    """Store one grading of a run. Returns the evaluation id.
+
+    Takes the already-serialised dict from `scoring.Evaluation.as_dict()`, so
+    this layer never needs to know how a score is computed - only how to keep it.
+    """
+    sub = ev_dict.get("sub_scores", {})
+    with engine().begin() as conn:
+        return conn.execute(
+            insert(evaluations).values(
+                run_id=run_id,
+                citation_validity=sub.get("citation_validity"),
+                sourcing=sub.get("sourcing"),
+                coverage=sub.get("coverage"),
+                evidence_depth=sub.get("evidence_depth"),
+                composite=ev_dict.get("composite"),
+                weights=ev_dict.get("weights"),
+                passed=ev_dict.get("passed"),
+                revisions=ev_dict.get("revisions", 0),
+                defects=json.loads(json.dumps(ev_dict.get("defects", []),
+                                              default=str)),
+                scored_s=ev_dict.get("scored_s"),
+                created_at=_now(),
+            ).returning(evaluations.c.evaluation_id)).scalar_one()
+
+
+def evaluation_history(limit: int = 100) -> list[dict]:
+    """Every stored score, oldest first, ready to plot.
+
+    Oldest first because a quality-over-time chart reads left to right. The
+    weights that produced each composite come back with it, so a weighting
+    change is visible rather than silently making the series incomparable.
+    """
+    with engine().connect() as conn:
+        rows = conn.execute(
+            select(evaluations.c.evaluation_id, evaluations.c.run_id,
+                   evaluations.c.composite, evaluations.c.citation_validity,
+                   evaluations.c.sourcing, evaluations.c.coverage,
+                   evaluations.c.evidence_depth, evaluations.c.passed,
+                   evaluations.c.revisions, evaluations.c.weights,
+                   evaluations.c.defects, evaluations.c.created_at,
+                   runs.c.query)
+            .select_from(evaluations.join(
+                runs, evaluations.c.run_id == runs.c.run_id))
+            .order_by(evaluations.c.created_at.asc())
+            .limit(max(1, min(limit, 1000)))).mappings().all()
+    out = []
+    for r in rows:
+        d = dict(r)
+        for k in ("composite", "citation_validity", "sourcing", "coverage",
+                  "evidence_depth"):
+            d[k] = float(d[k]) if d[k] is not None else None
+        d["created_at"] = d["created_at"].isoformat() if d["created_at"] else None
+        out.append(d)
+    return out
+
+
+def evaluation_summary() -> dict:
+    """Aggregate quality.
+
+    Counts are reported beside averages, so a mean over three runs is never
+    mistaken for an established level.
+    """
+    with engine().connect() as conn:
+        n = conn.execute(
+            select(func.count()).select_from(evaluations)).scalar() or 0
+        if not n:
+            return {"evaluations": 0, "runs_scored": 0, "passed": 0,
+                    "mean": None, "mean_sub_scores": {},
+                    "distinct_weight_sets": 0}
+        means = conn.execute(
+            select(func.avg(evaluations.c.composite),
+                   func.avg(evaluations.c.citation_validity),
+                   func.avg(evaluations.c.sourcing),
+                   func.avg(evaluations.c.coverage),
+                   func.avg(evaluations.c.evidence_depth))).first()
+        scored = conn.execute(
+            select(func.count(func.distinct(evaluations.c.run_id)))
+            .select_from(evaluations)).scalar() or 0
+        passed = conn.execute(
+            select(func.count()).select_from(evaluations)
+            .where(evaluations.c.passed.is_(True))).scalar() or 0
+
+    def f(v):
+        return round(float(v), 3) if v is not None else None
+
+    return {
+        "evaluations": n,
+        "runs_scored": scored,
+        "passed": passed,
+        "mean": f(means[0]),
+        "mean_sub_scores": {
+            "citation_validity": f(means[1]), "sourcing": f(means[2]),
+            "coverage": f(means[3]), "evidence_depth": f(means[4]),
+        },
+        # A mean over a handful of runs that asked different questions is
+        # descriptive, not evidence. Stated here so the caller cannot forget.
+        "interpretable": n >= 10,
+    }
 
 
 def finish_agent_run(run_id: str, *, status: str, elapsed_s: float | None = None,

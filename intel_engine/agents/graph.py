@@ -39,7 +39,8 @@ import retrieval
 import storage as store
 from engine import EXTRACTOR_MODEL, REASONER_MODEL
 
-from . import analyst, planner, researcher, synthesiser, verifier
+from . import (analyst, planner, researcher, revision, scoring,
+               synthesiser, verifier)
 from .base import Trace, invoke, text_of
 
 PARALLEL = os.getenv("AGENT_PARALLEL", "1") != "0"
@@ -50,7 +51,8 @@ MAX_WORKERS = int(os.getenv("AGENT_MAX_WORKERS", "3"))
 
 def research(question: str, *, parallel: bool | None = None,
              max_subquestions: int | None = None,
-             run_id: str | None = None) -> dict:
+             run_id: str | None = None,
+             revise: bool = True) -> dict:
     """Run the full multi-agent pipeline over the stored corpus.
 
     Never raises. Every stage is wrapped, so a failing agent produces a trace
@@ -152,6 +154,40 @@ def research(question: str, *, parallel: bool | None = None,
         note="deterministic sourcing check — calls no model"))
     verdict = ver_step.output if ver_step.ok else None
 
+    # ---- 5. GRADE (no model) --------------------------------------------
+    # Sprint 7. Deterministic: same run in, same score out. A score produced by
+    # asking a model "how good was that?" is another generated paragraph, and a
+    # quality-over-time chart built on one would be plotting noise.
+    evaluation = None
+    if verdict is not None:
+        sc_step = trace.add(invoke(
+            "scorer", "scorer",
+            lambda: scoring.score(verdict, sub_results),
+            note="deterministic grading - calls no model"))
+        evaluation = sc_step.output if sc_step.ok else None
+
+    # ---- 6. REVISE, ONCE, AND ONLY IF IT HELPS --------------------------
+    # This adds the first backward edge in the graph, so boundedness stops
+    # being structural: MAX_REVISIONS caps the passes, only retryable defects
+    # trigger one, and a revision that does not raise the composite score is
+    # DISCARDED. Without that last rule the loop is a random walk with a
+    # hopeful name.
+    if (revise and evaluation is not None
+            and revision.needs_revision(evaluation)
+            and evaluation.revisions < revision.MAX_REVISIONS):
+        sub_results, revised_answer, revised_verdict, revised_eval = \
+            revision.revise(
+                question=question, sub_results=sub_results,
+                evidence_rows=rows, verdict=verdict, evaluation=evaluation,
+                trace=trace, reasoner_model=REASONER_MODEL)
+        if revised_answer is not None:
+            answer_text = revised_answer
+            verdict = revised_verdict
+            # Recompute the global citation map: the revision changed which
+            # passages are cited, so the old map would mislabel them.
+            _findings, mapping, ordered = synthesiser.renumber(sub_results)
+        evaluation = revised_eval
+
     payload = {
         "run_id": run_id,
         "question": question,
@@ -169,6 +205,7 @@ def research(question: str, *, parallel: bool | None = None,
         ],
         "evidence": [e.as_dict() for e in evidence],
         "verification": verdict.as_dict() if verdict else None,
+        "evaluation": evaluation.as_dict() if evaluation else None,
         "index": index,
         "parallel": bool(parallel and len(sub_questions) > 1),
         "trace": trace.as_dict(),
@@ -195,7 +232,17 @@ def research(question: str, *, parallel: bool | None = None,
                     "citations": len(ordered),
                     "parallel": payload["parallel"],
                     "outcome": verdict.outcome if verdict else "unknown",
+                    "composite": (round(evaluation.composite, 3)
+                                  if evaluation else None),
+                    "revisions": evaluation.revisions if evaluation else 0,
                 })
         except Exception:
             pass
+        # The score is the thing this sprint exists to plot, so it gets its own
+        # row rather than living only inside the run's JSON blob.
+        if evaluation is not None:
+            try:
+                store.save_evaluation(run_id, evaluation.as_dict())
+            except Exception:
+                pass
     return payload

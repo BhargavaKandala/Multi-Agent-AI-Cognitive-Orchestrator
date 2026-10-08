@@ -144,6 +144,11 @@ class ResearchRequest(BaseModel):
     parallel: bool = Field(
         default=True,
         description="Run the fan-out concurrently. Set false to compare timings.")
+    revise: bool = Field(
+        default=True,
+        description=("Allow one revision pass when the grader finds a fixable "
+                     "defect. A revision that does not improve the score is "
+                     "discarded."))
 
 
 class AskRequest(BaseModel):
@@ -1074,7 +1079,69 @@ def multi_agent_research(request: ResearchRequest):
     question = screen_input(request.question)
     return agents.research(question, parallel=request.parallel,
                            max_subquestions=request.max_subquestions,
-                           run_id=uuid.uuid4().hex[:12])
+                           run_id=uuid.uuid4().hex[:12],
+                           revise=request.revise)
+
+
+@app.get("/api/evaluations", tags=["quality"])
+def list_evaluations(limit: int = 100):
+    """Stored scores, oldest first - the quality-over-time series.
+
+    Every score is produced by arithmetic over what the verifier counted. No
+    model grades anything, so two identical runs grade identically.
+
+    **What the numbers mean:** how well-sourced an answer is, NOT whether it is
+    true. A confidently wrong claim carrying a real citation scores well here.
+
+    Each row carries the `weights` that produced its composite. If the weights
+    ever change, composites from before and after are not comparable, and
+    `summary.weight_sets_seen` will show more than one so the discontinuity is
+    visible rather than silent.
+    """
+    _require_db()
+    history = store.evaluation_history(limit=limit)
+    summary = store.evaluation_summary()
+    weight_sets = {str(sorted((r.get("weights") or {}).items()))
+                   for r in history if r.get("weights")}
+    summary["weight_sets_seen"] = len(weight_sets)
+    return {
+        "summary": summary,
+        "series": history,
+        "note": ("Descriptive. These runs asked different questions over a "
+                 "changing corpus, so this is not a controlled comparison. A "
+                 "frozen evaluation set is what would license a claim of "
+                 "improvement - see docs/STATE.md."),
+    }
+
+
+@app.get("/api/evaluations/defects", tags=["quality"])
+def defect_breakdown(limit: int = 200):
+    """Which defects occur most, and which agent each one routes to.
+
+    This is the actionable view: it says where the system most often falls
+    short, and therefore what is worth fixing next.
+    """
+    _require_db()
+    counts: dict[str, int] = {}
+    routes: dict[str, int] = {}
+    examples: dict[str, str] = {}
+    scored = 0
+    for row in store.evaluation_history(limit=limit):
+        scored += 1
+        for d in (row.get("defects") or []):
+            kind = d.get("kind", "unknown")
+            counts[kind] = counts.get(kind, 0) + 1
+            r = d.get("route") or "none"
+            routes[r] = routes.get(r, 0) + 1
+            examples.setdefault(kind, (d.get("detail") or "")[:140])
+    return {
+        "evaluations_examined": scored,
+        "by_defect": dict(sorted(counts.items(), key=lambda kv: -kv[1])),
+        "by_responsible_agent": dict(sorted(routes.items(), key=lambda kv: -kv[1])),
+        "examples": examples,
+        "vocabulary": list(agents.DEFECT_TYPES),
+        "weights": agents.WEIGHTS,
+    }
 
 
 @app.get("/api/retrievals", tags=["measurement"])

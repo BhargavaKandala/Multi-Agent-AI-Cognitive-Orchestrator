@@ -144,6 +144,12 @@ DECISION_PROVIDER=local-logit
 DECISION_HIGH_CONFIDENCE=0.75
 ```
 
+A hosted fallback seam exists and is still wired: if the local reasoner fails,
+`REASONER_FALLBACK_PROVIDER=sarvam` takes over (`SARVAM_BASE_URL`,
+`SARVAM_API_KEY`). Because it is served over an OpenAI-compatible API, pointing a
+role at a local server or a fine-tuned checkpoint instead is a configuration
+change with no code change. The fully-local path is the default.
+
 **Do not move the extractor to the 8B.** Measured over three trials: query
 planning is slower (5.8s vs 3.0s median) *and worse* — the 8B fragments a topic
 into generic terms where the 3B keeps it whole, which starved the relevance gate

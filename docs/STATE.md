@@ -39,7 +39,7 @@ has no advantage over asking a model directly.
 
 ## 2. Where it actually is
 
-**Sprint 6 of 10 complete.** Branch `sprint-3-intelligence`; `main` holds the
+**Sprint 7 of 10 complete.** Branch `sprint-3-intelligence`; `main` holds the
 stable v1.0.2 demo.
 
 | # | Sprint | State |
@@ -50,7 +50,7 @@ stable v1.0.2 demo.
 | 4 | Vector store & embeddings | **done** |
 | 5 | RAG integration | **done** |
 | 6 | Specialised multi-agent graph | **done** |
-| 7 | Verifier / evaluation loop | not started |
+| 7 | Verifier / evaluation loop | **done** |
 | 8 | Maps, statistics, source exploration | not started |
 | 9 | Dataset generation | not started |
 | 10 | Fine-tuning experiment | not started |
@@ -73,7 +73,7 @@ Two paths now exist, and the difference matters:
 23 claims · 29 runs · 54 embedded chunks across 34 documents · 12 entities ·
 8 relationships.
 
-**Tests:** Sprint 1 **31/31** · Sprint 2 **67/67** · Sprint 3 **77/77** · Sprints 4+5 **66/66** · Sprint 6 **52/52**.
+**Tests:** Sprint 1 **31/31** · Sprint 2 **67/67** · Sprint 3 **77/77** · Sprints 4+5 **66/66** · Sprint 6 **52/52** · Sprint 7 **45/45**.
 No test calls a model — anything a model would decide is stubbed, so a suite
 never changes its verdict based on what a model said that day.
 
@@ -168,6 +168,47 @@ synthesise. Five roles in `agents/`, each with its own prompt and contract.
 reported `grounded: true` having answered nothing, because an empty answer
 trivially has no bad citations. `answered` is now separate from `grounded`, and
 `outcome` names what happened without the reader having to infer it.
+
+---
+
+### Sprint 7 — grading and bounded revision (migration `0007`)
+
+Every multi-agent run is now graded, and the score is stored in its own
+`evaluations` table so quality over time is plottable.
+
+**The grader calls no model.** A score produced by asking a model "how good was
+that?" is another generated paragraph; a chart built on one plots noise. Four
+sub-scores (citation validity, sourcing, coverage, evidence depth) combine into a
+weighted composite, and **the weights are stored with every row** — if they ever
+change, old and new composites are not comparable, and `weight_sets_seen` makes
+that visible instead of leaving a silent kink in the chart.
+
+**What the score measures:** how well-sourced an answer is, **not whether it is
+true**. A confidently wrong claim with a real citation scores well.
+
+**Defects are typed and routed.** Six kinds, each naming the agent that can fix
+it: a fabricated citation is the analyst writing past its evidence; a citation
+the synthesis invented is the synthesiser's own error; thin evidence is a
+retrieval problem, so it goes back to the researcher to look *wider* rather than
+to the analyst to try harder on the same passages.
+
+**Revision is bounded three ways.** Sprint 6's graph was safe because it had no
+backward edge; this sprint adds one, so: `MAX_REVISIONS` caps the passes, only
+retryable defects trigger anything, and **a revision that does not raise the
+composite is discarded**. Without that last rule the loop is a random walk with
+a hopeful name. A run with no evidence anywhere in the corpus is deliberately
+*not* retryable — looking again cannot conjure documents that do not exist.
+
+**Measured, and it corrected something I had assumed.** Across four live runs of
+one question, three answered first time at composite 1.0; one had the analyst
+refuse on 5 passages, and the revision widened retrieval to 9, got an answer in
+2.65s, and reached 1.0. So the analyst's refusal is **non-deterministic at the
+margin** — which means part of the Sprint 6 refusals were a retrieval-width
+problem, not purely corpus thinness as I first reported. It also means run-to-run
+score variance is real, and is exactly why a frozen evaluation set is still the
+prerequisite for any claim of improvement.
+
+`GET /api/evaluations` · `GET /api/evaluations/defects`
 
 ---
 

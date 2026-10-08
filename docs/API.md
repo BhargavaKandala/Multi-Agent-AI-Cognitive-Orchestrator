@@ -130,6 +130,44 @@ hosted API and this project does not call it.
 
 ---
 
+## Quality *(Sprint 7)*
+
+### `GET /api/evaluations`
+Stored scores, oldest first — the quality-over-time series.
+
+Produced by arithmetic over what the verifier counted. **No model grades
+anything**, so two identical runs grade identically.
+
+| Field | Meaning |
+|---|---|
+| `composite` | weighted mean of the four sub-scores |
+| `citation_validity` | of every citation attempted, how many resolve (weight 0.40) |
+| `sourcing` | of the assertions made, how many carry a citation (0.30) |
+| `coverage` | of the sub-questions asked, how many got answered (0.20) |
+| `evidence_depth` | citations per answered sub-question, against a target of 2 (0.10) |
+| `passed` | no defect anything could be done about — **not** a score threshold |
+| `revisions` | how many revision passes were attempted |
+| `weights` | the weights that produced this composite |
+
+`summary.weight_sets_seen` greater than 1 means the series spans a weighting
+change and the composites either side are not comparable.
+
+**The score measures sourcing, not truth.** A confidently wrong claim with a real
+citation scores well here.
+
+### `GET /api/evaluations/defects`
+Which defects occur most and which agent each routes to — the actionable view of
+where the system falls short.
+
+Six defect kinds: `fabricated_citation` and `uncited_assertion` (→ analyst),
+`unknown_source_in_synthesis` and `empty_answer` (→ synthesiser), `no_evidence`
+and `insufficient_evidence` (→ researcher).
+
+`no_evidence` is deliberately **not retryable**: retrying cannot invent
+documents the corpus does not contain.
+
+---
+
 ## Agents *(Sprint 6)*
 
 ### `POST /api/research` — multi-agent research over the corpus
@@ -151,6 +189,7 @@ be a guess).
 | `sub_questions[]`, `sub_answers[]` | the decomposition and each result |
 | `verification` | see below — deterministic |
 | `trace` | every agent: role, model, duration, ok/failed |
+| `evaluation` | the deterministic score, sub-scores, typed defects, revision count |
 | `parallel`, `elapsed_s` | whether the fan-out overlapped, and wall clock |
 
 **`verification.outcome`** is one of `grounded`, `answer_not_fully_sourced`,

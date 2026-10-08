@@ -20,53 +20,97 @@
 - Use LangGraph to manage the shared context (State) and execution graph for Steps 3 & 4 to support future cyclic looping and multi-agent scaling.
 - Keep the design modular, scalable, and model-agnostic.
 
-## 5. Service & Presentation Layer (added v0.2)
-The UI is deliberately NOT wired directly to the engine. A service boundary sits
-between them so the frontend stays disposable and the backend stays authoritative.
+## 5. Service & Presentation Layer
 
-- `api.py` (FastAPI) is the only path into the cognitive engine. It exposes
-  `POST /api/run` (starts a run, returns a run id), `GET /api/run/{id}` (poll),
-  and `GET /api/health` (reports the active provider).
-- `static/index.html` is a zero-dependency HTML console served by the same
-  process. It is an HTTP client only — it holds no engine logic, so replacing it
-  with React later requires no backend change.
-- Runs execute on a background thread and publish results article by article, so
-  the console renders progressively instead of blocking for the ~40s per-article
-  cognition.
-- `main.py` remains a fully working CLI entry point and is the demo fallback.
+The dashboard is deliberately NOT wired straight into the engine. A service
+boundary sits between them, so the front end stays disposable and the back end
+stays in charge.
+
+- `api.py` (FastAPI) is the only way into the engine. Everything goes through it:
+  `POST /api/run` (fetch the web and analyse), `POST /api/research` (five agents
+  over the stored archive), `POST /api/ask` (one question from the archive),
+  plus read-only views of the corpus, the stored facts, retrieval records and
+  run history.
+- `static/` is a plain HTML and JavaScript dashboard served by the same process.
+  It only talks HTTP — it holds no engine logic, so it could be replaced with
+  React without touching the back end. **There is no build step.**
+- A `/api/run` executes on a background thread and publishes results article by
+  article, so the page fills in as it goes instead of freezing for eight minutes.
 
 ### Deliberate constraints
-- No Streamlit. It pulls pyarrow/numpy/pillow — large compiled wheels, which
-  Windows Smart App Control on this machine has already been shown to block.
-  The console has zero compiled dependencies beyond what already worked.
-- One process, one command: `run_demo.ps1`.
 
-## 6. Designated Extension Points
-Future work attaches at these three seams and nowhere else.
+- **No Streamlit, no npm, no CDN.** Streamlit pulls in large compiled packages,
+  and Windows Smart App Control on this machine has already blocked one of those
+  mid-session. The dashboard has zero dependencies beyond the browser.
+- **One run at a time.** Two runs on a processor-only machine do not go twice as
+  fast — they fight for the same cores and both crawl. `/api/run` returns `429`
+  if one is already going.
+- `main.py` still works as a command-line path, but it predates the database and
+  touches none of it. It is not the demo route.
 
-- Model / provider: `get_llm()` in `engine.py`, driven by `LLM_PROVIDER`,
-  `LLM_MODEL`, `LLM_TEMPERATURE` in `.env`. The active provider is **Sarvam**
-  (`sarvam-30b`, OpenAI-compatible); **Gemini** remains a fallback branch. Because
-  `sarvam-30b` is open-weights and served OpenAI-compatibly, a **local / on-prem**
-  server or a **fine-tuned** checkpoint plugs in via `SARVAM_BASE_URL` with **no
-  code change** — see `local_model.md`. The graph never learns which model it is
-  calling.
-- Guardrails: `screen_input()` and `screen_output()` in `api.py`. Every request
-  enters and every brief leaves through these two functions. Content
-  classification, PII screening and refusal policy attach here without touching
-  the engine or the UI.
-- Query understanding: `plan_search()` in `query_planner.py` (Step 0, cognitive).
-  Turns a natural-language request into a concrete `SearchPlan` (optimized search
-  terms + intent + forecast flag) before any retrieval. New sources plug into
-  `pipeline.py` and automatically receive these generic queries.
-- Retrieval quality: as of v0.4, retrieval is query-driven and multi-source
-  (Google News RSS primary + NewsAPI secondary), so freshness and relevance are
-  handled. The remaining gap is *depth* — both sources return headlines + short
-  snippets, not full bodies. Full-text scraping and a deterministic relevance
-  gate remain the next `pipeline.py` upgrade, on the deterministic side.
+## 6. Where to extend it
+
+Future work attaches at these seams and nowhere else.
+
+- **Which model does what** — `get_llm()` in `engine.py`, driven entirely by
+  `.env`. Everything runs locally through Ollama by default: `llama3.2-3b-cpu`
+  for the frequent cheap jobs, `llama3-cpu` for judgement and prose,
+  `moondream-cpu` for reading pictures, `nomic-embed-cpu` for search. The engine
+  never learns which model it is calling, so local, hosted, or a fine-tuned
+  checkpoint is a configuration change with no code change. A hosted fallback
+  seam is still live (`REASONER_FALLBACK_PROVIDER=sarvam`) if the local reasoner
+  fails. Fine-tuning itself is Sprint 10 in `docs/ARCHITECTURE_EVOLUTION.md`.
+- **Safety checks** — `screen_input()` and `screen_output()` in `api.py`. Every
+  request comes in and every answer goes out through those two functions, so
+  content screening and refusal policy attach there without touching the engine
+  or the dashboard.
+- **Understanding the question** — `plan_search()` in `query_planner.py` turns a
+  natural-language request into concrete search terms before anything is
+  fetched. New sources automatically receive those terms.
+- **New sources** — add one file to `connectors/` matching the existing
+  interface. Each source records an authority tier, so a government circular and
+  a blog post are not treated as equal evidence.
+- **Retrieval depth** — the real limit now is that only the first 2,000
+  characters of each document are stored (`FULLTEXT_CHARS`). That caps analysis
+  and search quality alike, and it is the cheapest quality lever available.
 
 ## 7. Change Log
 Every structural edit is recorded here. Newest first.
+
+### v2 Sprint 7 — 2026-10-02 · Grading and bounded revision (migration `0007`)
+
+Every multi-agent run is graded, and the score persists in its own
+`evaluations` table — real numeric columns, because this is the table a
+quality-over-time view queries by column.
+
+- **The grader calls no model** (`agents/scoring.py`). Four sub-scores combine
+  into a weighted composite. Asking a model to grade would produce another
+  generated paragraph, and a chart built on that plots noise.
+- **The weights are stored with every score.** Change them and old composites
+  stop being comparable to new ones, with nothing to say so; recording them makes
+  a weighting change a visible event rather than a silent kink. Same reasoning as
+  `chunks.embedding_model`.
+- **Defects are typed and routed** — six kinds, each naming the agent that can
+  fix it. Thin evidence routes to the researcher to look *wider*, not to the
+  analyst to try harder on the same passages.
+- **Revision is bounded three ways**, because Sprint 6's safety came from having
+  no backward edge and this adds one: a pass cap, retryable-defects-only, and
+  **a revision that does not raise the composite is discarded**. A run with no
+  evidence in the corpus is not retryable at all.
+
+**A finding that corrected my own earlier report.** Across four live runs of the
+same question, three answered first time at composite 1.0; one had the analyst
+refuse on 5 passages, and the revision widened retrieval to 9, answered in 2.65s,
+and reached 1.0. The analyst's refusal is therefore **non-deterministic at the
+margin**, which means part of the Sprint 6 refusals were a retrieval-width
+problem rather than purely the thin corpus I attributed them to. It also makes
+run-to-run score variance real — and is why a frozen evaluation set remains the
+prerequisite for claiming improvement.
+
+Migration `0007` is additive (one new table) and applied with zero drift. The
+downgrade path is written but was **not** exercised against live data.
+
+Suites: 31/31, 67/67, 77/77, 66/66, 52/52, and **45/45** for Sprint 7.
 
 ### v2 Sprint 6 — 2026-10-02 · Specialised multi-agent architecture (migration `0006`)
 

@@ -23,6 +23,8 @@ from .repositories import (
     doc_id_for,
     documents_needing_chunks,
     embedded_chunks,
+    evaluation_history,
+    evaluation_summary,
     finish_agent_run,
     finish_run,
     ingest_document,
@@ -43,6 +45,7 @@ from .repositories import (
     run_finding_rows,
     save_brief,
     save_chunks,
+    save_evaluation,
     save_finding,
     source_ids,
     stats,
@@ -61,6 +64,8 @@ __all__ = [
     "save_chunks", "documents_needing_chunks", "embedded_chunks", "chunk_stats",
     # new in Sprint 6 — multi-agent runs and their traces
     "finish_agent_run", "agent_runs",
+    # new in Sprint 7 - stored evaluations
+    "save_evaluation", "evaluation_history", "evaluation_summary",
     # new in Sprint 2 — the ingestion path
     "upsert_source", "source_ids", "ingest_document", "content_hash_exists",
     "corpus_stats",

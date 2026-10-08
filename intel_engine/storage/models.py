@@ -179,6 +179,44 @@ runs = Table(
 )
 
 
+# --- evaluations -----------------------------------------------------------
+# One row per grading of a run. One-to-many, because a run can be re-scored
+# after a revision.
+#
+# Real numeric columns rather than JSONB: this is the table the
+# quality-over-time view queries BY COLUMN, and `AVG(sourcing) GROUP BY week`
+# wants numbers, not JSON extraction.
+#
+# `weights` is stored with every row. The composite is a weighted mean; if the
+# weights ever change, every composite computed under the old ones becomes
+# incomparable to the new ones, and nothing would say so. Recording them makes a
+# weight change a visible event in the data rather than a silent kink in a
+# chart - the same reason `chunks.embedding_model` sits beside each vector.
+evaluations = Table(
+    "evaluations", metadata,
+    Column("evaluation_id", BigInteger, primary_key=True),
+    Column("run_id", String(32), ForeignKey("runs.run_id", ondelete="CASCADE"),
+           nullable=False),
+    Column("citation_validity", Numeric(5, 4)),
+    Column("sourcing", Numeric(5, 4)),
+    Column("coverage", Numeric(5, 4)),
+    Column("evidence_depth", Numeric(5, 4)),
+    Column("composite", Numeric(5, 4)),
+    Column("weights", JSONB),
+    # "no defect anything could be done about" - NOT a score threshold. A thin
+    # corpus yields a low score that is not the fault of the run.
+    Column("passed", Boolean),
+    Column("revisions", Integer, nullable=False, server_default="0"),
+    Column("defects", JSONB),
+    Column("scored_s", Numeric(10, 6)),
+    Column("created_at", DateTime(timezone=True), nullable=False,
+           server_default=func.now()),
+    Index("ix_evaluations_run", "run_id"),
+    Index("ix_evaluations_created", "created_at"),
+    Index("ix_evaluations_composite", "composite"),
+)
+
+
 # --- retrievals ------------------------------------------------------------
 # One row per (run, candidate): what the system FETCHED and what it decided
 # about it, including the candidates it rejected.

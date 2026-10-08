@@ -706,4 +706,5 @@ model configured so you can A/B and roll back instantly.
 ---
 
 *Companion documents: `CONTEXT.md` (v1 change log and measured decisions),
-`DEMO_RUNBOOK.md` (current demo), `architecture.md` (v1 architecture).*
+`DEMO_RUNBOOK.md` (how to run and demo it), `docs/ARCHITECTURE.md` (current
+architecture), `docs/STATE.md` (where things actually stand).*

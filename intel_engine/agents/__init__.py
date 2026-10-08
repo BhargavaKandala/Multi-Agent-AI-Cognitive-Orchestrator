@@ -17,6 +17,11 @@ cannot loop. Every agent call is wrapped so one failure degrades the run rather
 than hanging it.
 """
 from .base import AgentResult, Trace, invoke, text_of  # noqa: F401
+from .scoring import (DEFECT_TYPES, WEIGHTS, Defect,  # noqa: F401
+                      Evaluation, score)
+from . import revision  # noqa: F401
 from .graph import research  # noqa: F401
 
-__all__ = ["research", "AgentResult", "Trace", "invoke", "text_of"]
+__all__ = ["research", "AgentResult", "Trace", "invoke", "text_of",
+           "score", "Evaluation", "Defect", "DEFECT_TYPES", "WEIGHTS",
+           "revision"]
