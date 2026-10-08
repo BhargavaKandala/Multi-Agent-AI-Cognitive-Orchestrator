@@ -1,7 +1,7 @@
 # Project Documentation — What Changed and Why
 
-*Written 2026-10-02. Covers the work committed 2026-09-23 → 2026-09-25, which is
-everything between version 1.0.2 and today.*
+*Written 2026-10-02, extended the same day. Covers everything committed between
+version 1.0.2 and the completion of all ten planned sprints.*
 
 This document is written in plain English. Where a technical term is unavoidable
 it is explained the first time it appears. For the precise reference material see
@@ -26,9 +26,12 @@ all kept. The same question asked next month meets a larger body of evidence
 than it does today. And you can ask the stored knowledge directly, without
 fetching anything new, in about a minute instead of eight.
 
-**By the numbers:** 68 files changed, roughly 13,900 lines added, 56 new files,
-5 database migrations, 19 API endpoints, 16 database tables, 241 automated
-checks.
+**By the numbers:** 8 database migrations, 18 database tables, 27 API endpoints,
+and **506 automated checks across nine suites** — none of which call an AI model.
+
+**All ten planned sprints now have code.** Two have honest gaps, described in
+§7: the map has only one place to plot, and the fine-tuning experiment has no
+GPU to run on. Both come back to the same constraint — the archive is small.
 
 ---
 
@@ -36,7 +39,7 @@ checks.
 
 | | A week ago (v1.0.2) | Now |
 |---|---|---|
-| **Storage** | One SQLite file | PostgreSQL 16 + PostGIS, 16 tables |
+| **Storage** | One SQLite file | PostgreSQL 16 + PostGIS, 18 tables |
 | **Memory across runs** | None — results died with the process | Everything persists |
 | **Sources** | News only | News, government portals, PDF reports, research papers |
 | **What was stored** | Article text and a written analysis | Articles, structured facts, organisations, relationships, locations, decisions, retrieval records, text chunks |
@@ -44,7 +47,11 @@ checks.
 | **Search** | Keyword matching only | Keyword **and** meaning-based (semantic) search |
 | **Asking questions** | Full run only, ~8 minutes | Full run, **or** ask the stored corpus in ~40–60 seconds |
 | **Measurement** | None retained | Every run's metrics kept permanently |
-| **Tests** | None | 241 checks across 4 suites |
+| **Who does the work** | One model, everything | Five specialised agents; two use no AI at all |
+| **Quality** | Nothing measured | Every run graded by fixed rules, scores stored and plottable |
+| **Geography** | Nothing | 36 states and union territories with real coordinates |
+| **Training data** | Nothing | Versioned export with a declared quality bar |
+| **Tests** | None | 506 checks across 9 suites |
 
 ---
 
@@ -103,6 +110,17 @@ itself, not by careful coding. The column that links a fact to its document
 cannot be empty. There is no code path, anywhere, that can record a claim
 without saying where it came from.
 
+**There are now three ways in, and they cost very different amounts of time:**
+
+```
+/api/run        fetch the web, read new articles properly      ~8 minutes
+/api/research   five agents work over what is already stored   ~45-90 seconds
+/api/ask        one question, answered from the archive        ~40-60 seconds
+```
+
+Only the first goes to the internet. The other two read what the system has
+already collected, which is the entire point of building an archive.
+
 ### 3.3 Why the database changed
 
 The project used to store everything in a single SQLite file. That was replaced
@@ -139,7 +157,7 @@ stopping or deleting the container does not lose anything.
 
 ## 4. What was built, step by step
 
-The work was organised as five sprints.
+The work was organised as ten sprints.
 
 ### Sprint 1 — Give it a memory
 
@@ -238,6 +256,113 @@ Three rules are enforced in code, not merely requested in the prompt:
    March 1997?"* returned a refusal with zero citations rather than inventing
    something.
 
+### Sprint 6 — Split the work between specialists
+
+Instead of one model doing everything, five narrow roles each do one job: a
+**planner** breaks your question into smaller ones, a **researcher** finds the
+relevant stored passages, an **analyst** answers each sub-question, a
+**verifier** checks the sourcing, and a **synthesiser** combines it all.
+
+**Two of the five use no AI at all** — the researcher (finding passages is
+arithmetic) and the verifier (deciding whether something is properly sourced
+must not itself be a guess).
+
+The sub-questions are researched **against the stored archive, not the web**.
+That is what makes this affordable: a sub-question costs seconds against stored
+text, where a fresh web document costs about 150 seconds to read. Splitting a
+question into several full web searches would have made the system slower, not
+cleverer.
+
+The subtlest problem here was invisible until you look for it. Each
+sub-answer numbered its own sources starting from 1 — so three sub-answers all
+had a "[1]" meaning three *different* documents. Passed through unchanged, the
+final answer's citations would point at the wrong sources **and still look
+perfectly correct**. Every citation is now renumbered globally before the model
+ever sees them.
+
+### Sprint 7 — Grade every run, and fix what can be fixed
+
+Every multi-agent run is now scored, and the score is stored so quality can be
+plotted over time.
+
+**The grader uses no AI.** Asking a model "how good was that?" produces another
+paragraph of writing, not a measurement — and a chart built on one is plotting
+noise. Instead four things are counted: do all the citations resolve, does every
+statement carry one, how much of the question got answered, and how much evidence
+stood behind it.
+
+**What the score measures is how well-sourced an answer is, not whether it is
+true.** A confidently wrong claim with a real citation scores well. That
+limitation is printed in the result itself rather than left for someone to
+assume otherwise.
+
+Problems are given names and routed to whoever can fix them: a made-up citation
+is the analyst writing past its evidence; thin evidence is a *retrieval* problem,
+so it goes back to the researcher to look wider rather than to the analyst to try
+harder on the same passages. The system then retries once — and **a retry that
+does not actually improve the score is thrown away**. Without that last rule the
+retry loop is just a coin flip with a hopeful name.
+
+### Sprint 8 — Real geography, and statistics you can check
+
+A proper **gazetteer** now exists: 36 Indian states and union territories with
+coordinates, plus 45 alternative spellings including former names, because the
+documents span years and a 2016 circular saying "Orissa" means the same place as
+a 2024 one saying "Odisha".
+
+**Coordinates come from a lookup table, never from an AI.** A model asked for a
+latitude will produce a plausible number — wrong and confident, which is the
+worst combination available.
+
+Five new statistics views were added, every number a direct database query, so
+each figure on screen can be checked against the query that produced it.
+
+**The map itself was not built, and that was deliberate.** Every stored location
+is simply "India" — no state, district or city anywhere in the data. A map would
+show exactly one dot. So the system reports `mappable: false` and explains why,
+instead of drawing a nearly-empty map and leaving you to work out what went
+wrong. The cause is the extraction step: the format already has fields for state
+and city, and the model never fills them in.
+
+### Sprint 9 — Turn the work into training data
+
+One command now turns accumulated research into a training dataset plus a
+**dataset card** describing what it contains and what it is *not* good for.
+
+**Two rules do the heavy lifting.** First, the data is split into training and
+testing sets **by document, never by example** — several examples come from one
+document, and splitting them individually would put the same source text on both
+sides, making any test score meaningless. Second, **a split that cannot mean
+anything is refused**: below 20 documents the exporter writes one unsplit pile
+and explains why, rather than producing a 2-versus-1 split and calling it a
+dataset.
+
+**The honest result: 3 examples from 3 documents**, out of 10 candidates — two
+documents too short, five runs with no saved answer. That is the goal of this
+sprint being *met*, not missed: the plan asked for "an honest count of how many
+examples actually cleared the bar", and 3 is the honest count.
+
+### Sprint 10 — Build the experiment, and refuse to fake it
+
+The final sprint asks whether a *fine-tuned* small model — one trained on this
+project's own output — beats the current one at pulling facts out of documents.
+
+**It cannot be answered on this machine, and the tooling says so.** A check runs
+first and reports four blockers, including that the graphics card genuinely
+cannot do training. That check distinguishes three different situations: things
+that stop the experiment, things that would let it run but make the answer
+meaningless, and mere cautions. The middle one is the dangerous one — nothing
+stops you, the run finishes, it prints a number, and the number is noise.
+
+**But half the experiment runs today, and it is the half that must come first.**
+You cannot claim a trained model beat anything without first measuring what it
+beat. The current model now has a recorded score on the fact-extraction task,
+and that is the number any future attempt has to clear.
+
+The comparison tool can return **"not worth it"** as a real verdict, which the
+plan explicitly asked for. A fine-tuned model is another thing to maintain, so a
+tiny improvement genuinely does not pay for itself.
+
 ---
 
 ## 5. Problems found and fixed
@@ -258,7 +383,21 @@ and produced believable output while being wrong.
 | The type scale was decorative | 29 hardcoded font sizes between 7px and 11px, while the defined "small text" token was used zero times. One size was 7px — present in the page and effectively invisible. |
 | Model-written prose had no line-length limit | It ran about 145 characters per line, roughly double what the eye tracks comfortably. |
 
-Two were found by the new instrumentation within minutes of it being added:
+| A sub-answer's "[1]" meant a different document in each sub-answer | Combined unchanged, the final answer's citations would point at the wrong sources **and still look valid** — the worst failure available in a system whose whole claim is traceability. |
+| A run that answered *nothing* was reported as well-sourced | An empty answer trivially contains no bad citations. "Nothing was said" and "everything said was sourced" are different facts and were sharing one flag. |
+| Counting agreement used a fingerprint per *fact* instead of per *document* | Two facts from one document looked like two documents sharing text, which would have **hidden genuine two-source confirmation**. |
+| A place-name shortcut could never match | "J&K" was stored one way and looked up another, so that entry was dead code pretending to be coverage. |
+| The answer text itself was never saved | Found when the training-data exporter needed it and there was nothing to read. The **third** time this exact pattern appeared — see below. |
+
+**The same mistake, three times, now named.** Run statistics, then the record of
+which agent did what, then the final answer: each was computed, sent to the
+screen, and thrown away. The lesson is written into the database history itself —
+*anything this system produces and does not store cannot later be measured,
+compared or exported, and that cost always arrives later than the cost of simply
+storing it.*
+
+Two further problems were found by the new measurement tools within minutes of
+them being added:
 
 - **A document analysed on 97 characters of text.** The top-ranked source for a
   run had almost no text extracted, yet went through a full reasoning pass. It
@@ -300,11 +439,12 @@ dataset does not have yet.
 
 ## 7. Where things stand
 
-**Data** (measured 2026-09-25, the last time the stack was running): 42
-documents · 16 structured claims · 28 runs · 54 searchable chunks, all 54
-embedded with the same model.
+**Data** (measured 2026-10-02, with the system running): 42 documents · 23
+structured claims · 12 organisations · 8 connections between them · 54
+searchable chunks · 5 graded runs · 1 versioned dataset export.
 
-**Tests:** 241 checks across four suites — 31, 67, 77, 66 — all passing.
+**Tests:** 506 checks across nine suites — 31, 67, 77, 66, 52, 45, 46, 57, 65 —
+all passing.
 **No test calls an AI model.** Anything a model would decide is substituted with
 a fixed value, so a suite never changes its verdict based on what a model
 happened to say that day.
@@ -321,9 +461,16 @@ happened to say that day.
 - **The decision layer's saving is unproven in practice.** On real runs it
   avoided zero expensive calls, because the simple scoring rule had already
   narrowed the field. Its benefit has only been shown in controlled tests.
-- **Geography is AI-guessed.** Place names are stored and a real coordinate
-  column exists, but no coordinates are filled in and there is no map. Every
-  location is labelled as model-derived, and the interface says so.
+- **There is one place to put on a map.** Every stored location is "India". The
+  gazetteer is built and the coordinates are real, but the extraction step never
+  records which state anything happened in, so a map would show a single dot.
+- **The fine-tuning experiment cannot run here.** No training-capable graphics
+  card, and 3 examples would measure nothing even with one. The measuring
+  harness is built and tested; it is waiting on data and hardware, not on code.
+- **Nothing has been proven to improve.** Scores are now recorded, which is the
+  prerequisite — but the runs so far asked different questions of a changing
+  archive, so the numbers describe rather than demonstrate. A fixed set of test
+  questions is what would turn them into evidence.
 - **It is slow.** A 2-source run takes about 8 minutes. The graphics card on this
   machine has a broken driver for AI work, so everything runs on the processor.
   This limits throughput, not quality.
@@ -356,27 +503,38 @@ venv\Scripts\python.exe -m index_corpus --limit 50    # make them searchable
 
 ## 9. What comes next
 
+All ten sprints have code, so what remains is not more building. **Every
+outstanding item is blocked on the same thing: the archive is too small.**
+
 **First, and it needs no new code: collect more documents.** Semantic search,
-corroboration and contradiction detection are all built, tested, and starved.
-With one source per fact, nothing can ever be confirmed, and none of the three
-can be properly *evaluated* at this size.
+agent research, corroboration, contradiction detection, the map, the training
+export and the fine-tuning experiment are *all* built, tested, and starved. With
+one source per fact, nothing can ever be confirmed. With 3 training examples,
+nothing can be trained. With one place name, nothing can be mapped. One command:
 
-**Second: build a fixed set of test questions.** Ten to twenty questions with
-hand-checked expected answers, never changed. Without this, any future claim that
-the system improved is an opinion. This is also the seed of the eventual
-training dataset.
+```
+venv\Scripts\python.exe -m ingest --limit 20
+venv\Scripts\python.exe -m index_corpus --limit 50
+```
 
-**Third: raise the 2,000-character cap and measure what it costs.** One setting.
-It currently limits everything downstream.
+**Second: raise the 2,000-character cap and measure what it costs.** One
+setting (`FULLTEXT_CHARS`). It currently limits analysis, search, and the size
+of every training example simultaneously — the single cheapest quality lever in
+the system.
 
-The remaining roadmap is Sprints 6–10: splitting the analysis into specialised
-agents, a scoring and evaluation loop, maps and statistics in the dashboard,
-generating a training dataset from the accumulated output, and finally testing
-whether a small fine-tuned model can match a large general one on this subject.
+**Third: build a fixed set of test questions.** Ten to twenty, with hand-checked
+expected answers, never changed. The scoring machinery now exists and records
+results, which was the prerequisite — but the runs so far asked different
+questions of a changing archive, so the numbers describe rather than prove.
+A frozen question set is what turns a recorded score into evidence.
 
-Everything before that last step is building the instrument that makes such a
-dataset trustworthy. A benchmark assembled from unsourced AI output would measure
-nothing at all.
+**Fourth: get state names out of the extraction step.** The format already has
+the fields and the gazetteer is waiting; the model simply never fills them. Fix
+that and the map becomes possible without any new mapping code.
+
+Everything built in Sprints 4 through 10 is instrumentation — the apparatus that
+would make a result trustworthy. The apparatus is finished. What it has to
+measure is not yet there, and no amount of further code changes that.
 
 ---
 
