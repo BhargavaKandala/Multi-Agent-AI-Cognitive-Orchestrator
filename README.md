@@ -22,7 +22,7 @@ oversold.
 
 ## Status
 
-**Sprint 7 of 10 complete.** Branch `sprint-3-intelligence`; `main` holds the
+**Sprint 7 of 10 complete; Sprint 8 partial.** Branch `sprint-3-intelligence`; `main` holds the
 older stable v1.0.2 demo.
 
 | What | Where it stands |
@@ -33,7 +33,8 @@ older stable v1.0.2 demo.
 | Search | Keyword **and** meaning-based, over 54 indexed text chunks |
 | Agents | 5 specialised roles; 2 of them use no AI at all |
 | Quality | every agent run graded deterministically; scores stored and plottable |
-| Tests | 286 automated checks, all passing, none of which call an AI model |
+| Geography | real gazetteer: 37 places, 36 states/UTs, coordinates from a lookup not a model |
+| Tests | 384 automated checks, all passing, none of which call an AI model |
 
 ---
 
@@ -197,7 +198,7 @@ docker-compose.yml    the database container
 
 ## Testing
 
-Six suites, run as plain scripts. Each exits non-zero if anything fails.
+Seven suites, run as plain scripts. Each exits non-zero if anything fails.
 
 ```bash
 cd intel_engine
@@ -207,6 +208,7 @@ venv\Scripts\python.exe -m tests.test_sprint3_intelligence  # 77 checks
 venv\Scripts\python.exe -m tests.test_sprint4_retrieval     # 66 checks
 venv\Scripts\python.exe -m tests.test_sprint6_agents        # 52 checks
 venv\Scripts\python.exe -m tests.test_sprint7_scoring       # 45 checks
+venv\Scripts\python.exe -m tests.test_sprint8_geo_analytics # 46 checks
 ```
 
 **No test calls an AI model.** Anything a model would decide is replaced with a

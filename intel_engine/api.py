@@ -41,6 +41,8 @@ import connectors
 import decision
 import retrieval
 import agents
+import analytics
+import geo
 import intelligence
 
 # How many extra candidates to retrieve beyond `count` so the relevance gate has
@@ -1081,6 +1083,84 @@ def multi_agent_research(request: ResearchRequest):
                            max_subquestions=request.max_subquestions,
                            run_id=uuid.uuid4().hex[:12],
                            revise=request.revise)
+
+
+@app.get("/api/analytics/overview", tags=["analytics"])
+def analytics_overview():
+    """Headline numbers, plus the composition behind them.
+
+    `claims_with_multiple_sources` is the one that governs whether anything else
+    can be trusted: while it is 0, nothing in the archive is corroborated.
+    """
+    _require_db()
+    return {
+        "overview": analytics.domain_overview(),
+        "authority_mix": analytics.authority_mix(),
+        "composition": analytics.composition_by_type(),
+    }
+
+
+@app.get("/api/analytics/trends", tags=["analytics"])
+def analytics_trends(months: int = 12, days: int = 30):
+    """Documents over time, ingestion over time, and quality over time.
+
+    Document counts use the PUBLISHED date, not the retrieved date - published
+    says something about the domain, retrieved only says when this project
+    happened to look. Documents with no parsable date are counted separately
+    rather than dropped into an arbitrary bucket.
+    """
+    _require_db()
+    return {
+        "published": analytics.documents_over_time(months=months),
+        "ingested": analytics.ingestion_over_time(days=days),
+        "quality": analytics.quality_over_time(),
+    }
+
+
+@app.get("/api/analytics/geography", tags=["analytics"])
+def analytics_geography():
+    """Findings by place, with coordinates where they are known.
+
+    Coordinates come from a static gazetteer, never from a model: a model asked
+    for a latitude returns a plausible number, which is wrong and confident.
+    Rows that do not resolve keep `extraction_method='model'` and no point, so
+    the gap stays visible.
+
+    `mappable` is false while every stored location is country-level - a map
+    would show exactly one marker, and saying so beats rendering a near-empty
+    map and letting the viewer guess why.
+
+    There are no boundary polygons, so a point map is supportable and a
+    choropleth is not.
+    """
+    _require_db()
+    return {"geography": analytics.geography(), "gazetteer": geo.stats()}
+
+
+@app.get("/api/analytics/sources", tags=["analytics"])
+def analytics_sources(max_chars: int = 400):
+    """Every source with what it has contributed, plus documents too thin to use.
+
+    `avg_chars` and `min_chars` are the quality signals. A document analysed on
+    a hundred characters cost a full reasoning pass and produced almost nothing;
+    this is the view that finds those.
+    """
+    _require_db()
+    return {
+        "sources": analytics.source_explorer(),
+        "thin_documents": analytics.thin_documents(max_chars=max_chars),
+        "thin_threshold_chars": max_chars,
+    }
+
+
+@app.get("/api/analytics/entities", tags=["analytics"])
+def analytics_entity_graph(limit: int = 40):
+    """Entities and the evidence-backed relationships between them.
+
+    An edge with no evidence cannot appear, because it cannot exist.
+    """
+    _require_db()
+    return analytics.entity_graph(limit=limit)
 
 
 @app.get("/api/evaluations", tags=["quality"])

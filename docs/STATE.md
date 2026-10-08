@@ -51,7 +51,7 @@ stable v1.0.2 demo.
 | 5 | RAG integration | **done** |
 | 6 | Specialised multi-agent graph | **done** |
 | 7 | Verifier / evaluation loop | **done** |
-| 8 | Maps, statistics, source exploration | not started |
+| 8 | Maps, statistics, source exploration | **partial — see below** |
 | 9 | Dataset generation | not started |
 | 10 | Fine-tuning experiment | not started |
 
@@ -73,7 +73,7 @@ Two paths now exist, and the difference matters:
 23 claims · 29 runs · 54 embedded chunks across 34 documents · 12 entities ·
 8 relationships.
 
-**Tests:** Sprint 1 **31/31** · Sprint 2 **67/67** · Sprint 3 **77/77** · Sprints 4+5 **66/66** · Sprint 6 **52/52** · Sprint 7 **45/45**.
+**Tests:** Sprint 1 **31/31** · Sprint 2 **67/67** · Sprint 3 **77/77** · Sprints 4+5 **66/66** · Sprint 6 **52/52** · Sprint 7 **45/45** · Sprint 8 **46/46**.
 No test calls a model — anything a model would decide is stubbed, so a suite
 never changes its verdict based on what a model said that day.
 
@@ -209,6 +209,48 @@ score variance is real, and is exactly why a frozen evaluation set is still the
 prerequisite for any claim of improvement.
 
 `GET /api/evaluations` · `GET /api/evaluations/defects`
+
+---
+
+### Sprint 8 — geography and analytics (partial, deliberately)
+
+**The analytics layer is done.** Five read-only endpoints, every number a SQL
+aggregate so each figure can be checked against the query behind it, and counts
+always shipped beside proportions — "60% government sources" over five documents
+is true and useless without the denominator.
+
+**A real gazetteer now exists** (`geo/`): 37 places, 36 states and union
+territories, 45 aliases including former names, because documents span years and
+a 2016 circular saying "Orissa" means the same place as a 2024 one saying
+"Odisha". No model, no network, no dependency — **coordinates must come from a
+lookup**, since a model asked for a latitude returns a plausible number, which is
+wrong and confident. All 12 stored locations now carry real PostGIS points,
+relabelled from `model` to `gazetteer`.
+
+**The map itself is NOT built, and that is the honest call.** Every one of those
+12 locations is `"India"` — no state, district or city anywhere in the data. A
+map would show exactly one marker. `/api/analytics/geography` returns
+`mappable: false` and says why, rather than rendering a near-empty map and
+letting the viewer guess. Two further constraints are recorded rather than
+discovered later: there are **no boundary polygons**, so a point map is
+supportable and a choropleth is not; and the extraction schema already supports
+state and city fields — **the model simply never fills them**, which is the
+actual bottleneck.
+
+**What the analytics surfaced immediately:**
+
+* **8 documents are too thin to be worth reading** — 14, 93, 97 and 100
+  characters among them. Each cost a full reasoning pass. The 97-character case
+  found in Sprint 3 was not an outlier.
+* **33 of 42 documents have no source attribution at all**, so they default to
+  authority tier 5. Only the 9 ingested through connectors carry a real tier —
+  the `/api/run` path stores documents without a `source_id`.
+* **37 of 42 documents have no parsable published date**, so a time trend is
+  currently impossible. One series point exists.
+* `claims_with_multiple_sources` is **0**, confirming again that nothing in the
+  archive is corroborated.
+
+`GET /api/analytics/{overview,trends,geography,sources,entities}`
 
 ---
 

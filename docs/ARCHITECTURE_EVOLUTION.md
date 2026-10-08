@@ -1,3 +1,4 @@
+
 # Architecture Review & Evolution Roadmap
 ## Autonomous Research Engine (v1.0.2) → Domain Research-Intelligence Platform (v2)
 

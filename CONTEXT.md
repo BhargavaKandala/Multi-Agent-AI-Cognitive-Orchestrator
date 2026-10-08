@@ -77,6 +77,40 @@ Future work attaches at these seams and nowhere else.
 ## 7. Change Log
 Every structural edit is recorded here. Newest first.
 
+### v2 Sprint 8 — 2026-10-02 · Geography and analytics (partial, deliberately)
+
+**`geo/` — a real gazetteer.** 37 places, 36 states and UTs, 45 aliases. No
+model, no network, no dependency. Coordinates come from a lookup because a model
+asked for a latitude returns a plausible number — wrong and confident, the worst
+combination available. All 12 stored locations now carry real PostGIS points and
+are relabelled from `model` to `gazetteer`; rows that do not resolve are left
+untouched so the gap stays visible rather than being quietly filled.
+
+Found and fixed while testing it: the alias `"j&k"` could **never** match,
+because the folding step turns an incoming "J&K" into "j and k" while the stored
+key kept its ampersand. Both lookup tables are now keyed by the folded form, so
+no future alias can be added in a shape that silently never fires.
+
+**`analytics/` — five read-only endpoints**, every number a SQL aggregate so each
+figure is checkable against the query behind it. Counts always travel with
+proportions.
+
+**The map is NOT built, and that is the honest call.** All 12 locations are
+`"India"` — no state, district or city in the data anywhere — so a map would show
+one marker. `/api/analytics/geography` returns `mappable: false` and explains
+why. Two constraints recorded rather than left to be discovered: there are no
+boundary polygons, so a point map is supportable and a **choropleth is not**; and
+the extraction schema already has state and city fields that the model never
+fills, which is the real bottleneck.
+
+**What the analytics surfaced on first run:** 8 documents too thin to be worth
+reading (14, 93, 97, 100 chars — the Sprint 3 case was not an outlier); 33 of 42
+documents with no `source_id`, so they default to authority tier 5; 37 of 42 with
+no parsable published date, making a time trend impossible; and
+`claims_with_multiple_sources` still 0.
+
+Suites: 31/31, 67/67, 77/77, 66/66, 52/52, 45/45, and **46/46** for Sprint 8.
+
 ### v2 Sprint 7 — 2026-10-02 · Grading and bounded revision (migration `0007`)
 
 Every multi-agent run is graded, and the score persists in its own
