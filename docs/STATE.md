@@ -53,7 +53,7 @@ stable v1.0.2 demo.
 | 7 | Verifier / evaluation loop | **done** |
 | 8 | Maps, statistics, source exploration | **partial — see below** |
 | 9 | Dataset generation | **done** |
-| 10 | Fine-tuning experiment | not started |
+| 10 | Fine-tuning experiment | **harness done; experiment blocked** |
 
 The pipeline that runs today:
 
@@ -73,7 +73,7 @@ Two paths now exist, and the difference matters:
 23 claims · 29 runs · 54 embedded chunks across 34 documents · 12 entities ·
 8 relationships.
 
-**Tests:** Sprint 1 **31/31** · Sprint 2 **67/67** · Sprint 3 **77/77** · Sprints 4+5 **66/66** · Sprint 6 **52/52** · Sprint 7 **45/45** · Sprint 8 **46/46** · Sprint 9 **57/57**.
+**Tests:** Sprint 1 **31/31** · Sprint 2 **67/67** · Sprint 3 **77/77** · Sprints 4+5 **66/66** · Sprint 6 **52/52** · Sprint 7 **45/45** · Sprint 8 **46/46** · Sprint 9 **57/57** · Sprint 10 **65/65**.
 No test calls a model — anything a model would decide is stubbed, so a suite
 never changes its verdict based on what a model said that day.
 
@@ -283,6 +283,51 @@ needed the answer text and there was nothing to read. `runs.answer` and
 `runs.citations` now exist. The pattern is worth naming: anything this system
 produces and does not store cannot later be measured, compared or exported, and
 that cost is always discovered later than the cost of storing it.
+
+---
+
+### Sprint 10 — the fine-tuning harness (no training possible here)
+
+The experiment cannot run on this machine and the harness says so. `python -m
+finetune.run preflight` reports four blockers, including `nvidia-smi exited 4` —
+the broken CUDA setup confirmed empirically rather than asserted.
+
+**What was built, and it is the half that matters most:** the baseline is
+measurable *today*, and must be measured first. A baseline taken after seeing a
+candidate's score is not a comparison.
+
+Current prompt-only 3B on the extraction task: **schema validity 0.67, entity F1
+0.091, exact-claim F1 0.214, claim-count ratio 1.0**, ~125s per example.
+
+`preflight` separates three states, because they are different: **blockers** (it
+cannot run), **invalidators** (it can run and the result would be meaningless),
+and **warnings**. The invalidator is the dangerous one — nothing stops the run,
+it finishes, prints a number, and the number is noise.
+
+`compare` can return **`not_worth_it`**, which the Definition of Done explicitly
+requires as a legitimate outcome, and `inconclusive` separately, because "no
+difference" and "cannot measure" are different claims. Schema validity is a gate
+rather than a tradeable metric: a model that emits invalid JSON breaks the
+pipeline whatever else improved.
+
+**Two of my own measurement errors, caught by running it:**
+
+1. The first baseline scored **0% schema validity** — because I called the model
+   raw while the production path uses `with_structured_output(method="json_schema")`,
+   which constrains generation with a grammar. Left uncorrected, that 0% would
+   have been the number a fine-tune was compared against, and any trained model
+   would have looked like a breakthrough. Fixed; both modes now exist and the
+   report states which was used.
+2. The primary metric was **structurally incapable of moving**. It was
+   exact-match claim F1 via `statement_key()` — but that is a *lossy grouping*
+   key for corroboration, so two correct extractions worded differently score
+   zero. Changed to `entity_f1`, where `name_key()` gives genuinely canonical
+   identity. Changed *after* seeing a result, which breaks my own rule, so the
+   justification is recorded in the code: it was replaced for being unable to
+   measure, not for being unflattering.
+
+Also observed: schema validity moved **1.0 → 0.67 between identical runs** on 3
+examples — direct evidence for the 30-example floor the preflight enforces.
 
 ---
 

@@ -77,6 +77,46 @@ Future work attaches at these seams and nowhere else.
 ## 7. Change Log
 Every structural edit is recorded here. Newest first.
 
+### v2 Sprint 10 — 2026-10-02 · The fine-tuning harness (experiment blocked)
+
+`finetune/` — metric, preflight, baseline, compare, config, CLI. Nothing imports
+torch: the harness has to be inspectable on a machine that cannot train, which
+is the machine it was written on.
+
+**The experiment cannot run here and the harness says so.** `preflight` reports
+four blockers including `nvidia-smi exited 4`, confirming the documented broken
+CUDA setup empirically. It separates **blockers** (cannot run), **invalidators**
+(can run, result meaningless) and **warnings** — the invalidator being the
+dangerous case, because nothing stops the run and the number it prints is noise.
+
+**The baseline is the half that runs today, and must come first.** Current
+prompt-only 3B on extraction: schema validity 0.67, entity F1 0.091, exact-claim
+F1 0.214, claim-count ratio 1.0, ~125s per example. A baseline measured after
+seeing a candidate's score is not a comparison.
+
+`compare` returns `not_worth_it` as a first-class verdict — the DoD requires it —
+and `inconclusive` separately, because "no difference" and "cannot measure" are
+different claims. Schema validity is a gate, not a tradeable metric.
+
+**TWO OF MY OWN MEASUREMENT ERRORS, CAUGHT BY RUNNING IT.**
+
+1. The first baseline scored 0% schema validity, because it called the model raw
+   while production uses `with_structured_output(method="json_schema")` to
+   constrain generation with a grammar. Uncorrected, that 0% becomes the number a
+   fine-tune is compared against, and any trained model looks like a
+   breakthrough. Both modes now exist; the report states which was used.
+2. The primary metric could not move. Exact-match claim F1 via `statement_key()`
+   scores two correct-but-differently-worded extractions as zero, because that
+   key is a lossy *grouping* key for corroboration. Replaced with `entity_f1`,
+   where `name_key()` is genuinely canonical. Changed after seeing a result —
+   against my own stated rule — so the reason is recorded in the code: it was
+   incapable of measuring, not merely unflattering.
+
+Also observed: schema validity moved 1.0 → 0.67 between identical runs on 3
+examples. Direct evidence for the 30-example floor the preflight enforces.
+
+Suites: 31, 67, 77, 66, 52, 45, 46, 57, **65** (506 checks).
+
 ### v2 Sprint 9 — 2026-10-02 · Versioned dataset export (migration `0008`)
 
 `dataset/` — quality floor, exporter, dedupe, document-level splitter, dataset

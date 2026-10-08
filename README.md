@@ -22,7 +22,8 @@ oversold.
 
 ## Status
 
-**Sprint 9 of 10 complete** (Sprint 8 partial — see `docs/STATE.md`). Branch `sprint-3-intelligence`; `main` holds the
+**All 10 sprints built.** Sprint 8 is partial and Sprint 10's experiment is
+blocked on hardware — both documented honestly in `docs/STATE.md`. Branch `sprint-3-intelligence`; `main` holds the
 older stable v1.0.2 demo.
 
 | What | Where it stands |
@@ -35,7 +36,8 @@ older stable v1.0.2 demo.
 | Quality | every agent run graded deterministically; scores stored and plottable |
 | Geography | real gazetteer: 37 places, 36 states/UTs, coordinates from a lookup not a model |
 | Dataset | versioned export with a declared quality floor; 3 examples cleared it |
-| Tests | 441 automated checks, all passing, none of which call an AI model |
+| Baseline | extraction task measured: schema 0.67, entity F1 0.091 — the number a fine-tune must beat |
+| Tests | 506 automated checks, all passing, none of which call an AI model |
 
 ---
 
@@ -199,7 +201,7 @@ docker-compose.yml    the database container
 
 ## Testing
 
-Eight suites, run as plain scripts. Each exits non-zero if anything fails.
+Nine suites, run as plain scripts. Each exits non-zero if anything fails.
 
 ```bash
 cd intel_engine
@@ -211,6 +213,7 @@ venv\Scripts\python.exe -m tests.test_sprint6_agents        # 52 checks
 venv\Scripts\python.exe -m tests.test_sprint7_scoring       # 45 checks
 venv\Scripts\python.exe -m tests.test_sprint8_geo_analytics # 46 checks
 venv\Scripts\python.exe -m tests.test_sprint9_dataset       # 57 checks
+venv\Scripts\python.exe -m tests.test_sprint10_finetune     # 65 checks
 ```
 
 **No test calls an AI model.** Anything a model would decide is replaced with a
@@ -251,10 +254,10 @@ to say that day.
 ### Not built yet
 
 The map itself (Sprint 8 — there is only one distinct place in the data, so a
-map would show one marker) and the fine-tuning experiment (Sprint 10 — it needs
-a GPU this machine does not have, and far more data than the 3 examples that
-currently clear the quality floor). Nothing in the system trains or learns — the
-models are fixed files on disk.
+map would show one marker) and the fine-tuning *run* (Sprint 10 — the harness is
+built and tested, but training needs a GPU this machine does not have and far
+more data than the 3 examples that currently clear the quality floor). Nothing
+in the system trains or learns — the models are fixed files on disk.
 
 ---
 
