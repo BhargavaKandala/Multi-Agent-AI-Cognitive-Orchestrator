@@ -18,6 +18,7 @@ from .repositories import (
     agent_runs,
     begin_run,
     chunk_stats,
+    dataset_versions_list,
     content_hash_exists,
     corpus_stats,
     doc_id_for,
@@ -45,6 +46,7 @@ from .repositories import (
     run_finding_rows,
     save_brief,
     save_chunks,
+    save_dataset_version,
     save_evaluation,
     save_finding,
     source_ids,
@@ -66,6 +68,8 @@ __all__ = [
     "finish_agent_run", "agent_runs",
     # new in Sprint 7 - stored evaluations
     "save_evaluation", "evaluation_history", "evaluation_summary",
+    # new in Sprint 9 - dataset exports
+    "save_dataset_version", "dataset_versions_list",
     # new in Sprint 2 — the ingestion path
     "upsert_source", "source_ids", "ingest_document", "content_hash_exists",
     "corpus_stats",

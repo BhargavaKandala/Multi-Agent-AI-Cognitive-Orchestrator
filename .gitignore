@@ -53,3 +53,8 @@ intel_engine/data/
 # not part of its history. Was tracked briefly in e1d7a2d by an over-broad
 # `git add -A`; untracked again without touching the file.
 My_Learning_Q/
+
+# Generated dataset exports. The `dataset_versions` table is the
+# authoritative record of what was exported, with the quality floor and
+# a content hash, so the files themselves are reproducible output.
+datasets/

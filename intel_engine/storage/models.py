@@ -174,8 +174,51 @@ runs = Table(
     # it failed. Kept for the same reason `metrics` is -- an in-memory-only trace
     # vanishes, and agent-level timing is what Sprint 7's evaluation loop needs.
     Column("agent_trace", JSONB),
+    # SPRINT 9. The answer itself.
+    #
+    # THE SAME DEFECT, A THIRD TIME: computed, returned in the response, and
+    # discarded. 0004 fixed it for run metrics, 0006 for the agent trace, 0008
+    # for this. Anything produced and not stored cannot later be measured,
+    # compared or exported -- and that cost is always discovered later than the
+    # cost of simply storing it. Found here because the dataset exporter needed
+    # the answer text to build training examples and there was nothing to read.
+    Column("answer", Text),
+    Column("citations", JSONB),
     Index("ix_runs_started_at", "started_at"),
     Index("ix_runs_parent", "parent_run_id"),
+)
+
+
+# --- dataset_versions ------------------------------------------------------
+# One row per export. Without this, "the dataset" means whatever the exporter
+# last happened to produce, and two experiments reporting different numbers
+# could not be distinguished from two experiments run on different data.
+#
+# `criteria` stores the quality floor that was applied, so an export is
+# reproducible and a change to the floor shows up in the record rather than as
+# an unexplained change in the counts. `content_hash` is sha256 over the
+# serialised examples: two exports with the same hash are the same data,
+# whatever their labels claim.
+dataset_versions = Table(
+    "dataset_versions", metadata,
+    Column("dataset_version_id", BigInteger, primary_key=True),
+    Column("label", Text, nullable=False),
+    Column("criteria", JSONB, nullable=False),
+    Column("examples_total", Integer, nullable=False, server_default="0"),
+    Column("examples_train", Integer, nullable=False, server_default="0"),
+    Column("examples_validation", Integer, nullable=False, server_default="0"),
+    Column("documents", Integer, nullable=False, server_default="0"),
+    Column("candidates", Integer, nullable=False, server_default="0"),
+    Column("rejected", JSONB),
+    Column("duplicates_removed", Integer, nullable=False, server_default="0"),
+    # False when the corpus was too small for a split to carry meaning.
+    Column("split_usable", Boolean, nullable=False,
+           server_default="false"),
+    Column("split_reasons", JSONB),
+    Column("content_hash", String(64)),
+    Column("created_at", DateTime(timezone=True), nullable=False,
+           server_default=func.now()),
+    Index("ix_dataset_versions_created", "created_at"),
 )
 
 

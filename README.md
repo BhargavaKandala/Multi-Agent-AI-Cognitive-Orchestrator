@@ -22,7 +22,7 @@ oversold.
 
 ## Status
 
-**Sprint 7 of 10 complete; Sprint 8 partial.** Branch `sprint-3-intelligence`; `main` holds the
+**Sprint 9 of 10 complete** (Sprint 8 partial — see `docs/STATE.md`). Branch `sprint-3-intelligence`; `main` holds the
 older stable v1.0.2 demo.
 
 | What | Where it stands |
@@ -34,7 +34,8 @@ older stable v1.0.2 demo.
 | Agents | 5 specialised roles; 2 of them use no AI at all |
 | Quality | every agent run graded deterministically; scores stored and plottable |
 | Geography | real gazetteer: 37 places, 36 states/UTs, coordinates from a lookup not a model |
-| Tests | 384 automated checks, all passing, none of which call an AI model |
+| Dataset | versioned export with a declared quality floor; 3 examples cleared it |
+| Tests | 441 automated checks, all passing, none of which call an AI model |
 
 ---
 
@@ -198,7 +199,7 @@ docker-compose.yml    the database container
 
 ## Testing
 
-Seven suites, run as plain scripts. Each exits non-zero if anything fails.
+Eight suites, run as plain scripts. Each exits non-zero if anything fails.
 
 ```bash
 cd intel_engine
@@ -209,6 +210,7 @@ venv\Scripts\python.exe -m tests.test_sprint4_retrieval     # 66 checks
 venv\Scripts\python.exe -m tests.test_sprint6_agents        # 52 checks
 venv\Scripts\python.exe -m tests.test_sprint7_scoring       # 45 checks
 venv\Scripts\python.exe -m tests.test_sprint8_geo_analytics # 46 checks
+venv\Scripts\python.exe -m tests.test_sprint9_dataset       # 57 checks
 ```
 
 **No test calls an AI model.** Anything a model would decide is replaced with a
@@ -248,8 +250,10 @@ to say that day.
 
 ### Not built yet
 
-Maps and charts (Sprint 8), training-data export (Sprint 9), and the
-fine-tuning experiment (Sprint 10). Nothing in the system trains or learns — the
+The map itself (Sprint 8 — there is only one distinct place in the data, so a
+map would show one marker) and the fine-tuning experiment (Sprint 10 — it needs
+a GPU this machine does not have, and far more data than the 3 examples that
+currently clear the quality floor). Nothing in the system trains or learns — the
 models are fixed files on disk.
 
 ---

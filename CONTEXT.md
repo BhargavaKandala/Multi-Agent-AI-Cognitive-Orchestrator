@@ -77,6 +77,40 @@ Future work attaches at these seams and nowhere else.
 ## 7. Change Log
 Every structural edit is recorded here. Newest first.
 
+### v2 Sprint 9 — 2026-10-02 · Versioned dataset export (migration `0008`)
+
+`dataset/` — quality floor, exporter, dedupe, document-level splitter, dataset
+card, CLI. JSONL via the standard library; the optional `datasets` library was
+deliberately not adopted because it pulls pyarrow, exactly the kind of large
+compiled dependency Smart App Control has already blocked mid-session here.
+
+**Split by document, never by example.** Several examples derive from one
+document; splitting at the example level puts the same source text in both train
+and validation, and the resulting score is meaningless. Tested against 40
+synthetic documents because the live corpus refuses to split at all and so could
+never exercise the leak path.
+
+**A split that cannot mean anything is refused.** Below 20 documents or 50
+examples the exporter writes one unsplit pool and explains why. Producing a 2/1
+split and labelling it a dataset is how a worthless benchmark gets taken
+seriously.
+
+**First real export: 3 examples from 3 documents**, out of 10 candidates — 2
+documents too short, 5 runs with no stored answer. Split refused. That is the
+Definition of Done satisfied rather than missed: it asked for an honest count of
+how many examples cleared the floor, and 3 is the honest count. The card states
+in its own words that the data is not fit for fine-tuning and not a measure of
+truth.
+
+**THE SAME DEFECT, A THIRD TIME.** The answer text was computed, returned in the
+response, and discarded — as run metrics were before 0004, and the agent trace
+before 0006. Found because the exporter needed it and there was nothing to read.
+`runs.answer` and `runs.citations` added. The pattern deserves naming: anything
+produced and not stored cannot later be measured, compared or exported, and that
+cost always arrives later than the cost of storing it.
+
+Suites: 31/31, 67/67, 77/77, 66/66, 52/52, 45/45, 46/46, **57/57** (441 checks).
+
 ### v2 Sprint 8 — 2026-10-02 · Geography and analytics (partial, deliberately)
 
 **`geo/` — a real gazetteer.** 37 places, 36 states and UTs, 45 aliases. No

@@ -52,7 +52,7 @@ stable v1.0.2 demo.
 | 6 | Specialised multi-agent graph | **done** |
 | 7 | Verifier / evaluation loop | **done** |
 | 8 | Maps, statistics, source exploration | **partial — see below** |
-| 9 | Dataset generation | not started |
+| 9 | Dataset generation | **done** |
 | 10 | Fine-tuning experiment | not started |
 
 The pipeline that runs today:
@@ -73,7 +73,7 @@ Two paths now exist, and the difference matters:
 23 claims · 29 runs · 54 embedded chunks across 34 documents · 12 entities ·
 8 relationships.
 
-**Tests:** Sprint 1 **31/31** · Sprint 2 **67/67** · Sprint 3 **77/77** · Sprints 4+5 **66/66** · Sprint 6 **52/52** · Sprint 7 **45/45** · Sprint 8 **46/46**.
+**Tests:** Sprint 1 **31/31** · Sprint 2 **67/67** · Sprint 3 **77/77** · Sprints 4+5 **66/66** · Sprint 6 **52/52** · Sprint 7 **45/45** · Sprint 8 **46/46** · Sprint 9 **57/57**.
 No test calls a model — anything a model would decide is stubbed, so a suite
 never changes its verdict based on what a model said that day.
 
@@ -251,6 +251,38 @@ actual bottleneck.
   archive is corroborated.
 
 `GET /api/analytics/{overview,trends,geography,sources,entities}`
+
+---
+
+### Sprint 9 — versioned dataset export (migration `0008`)
+
+`python -m dataset.build` turns accumulated research into JSONL plus a dataset
+card, and records the export in `dataset_versions` with the quality floor that
+was applied and a content hash — so two exports with the same hash are provably
+the same data.
+
+**Two rules carry the weight.** First, the split is **by document, never by
+example**: several examples derive from one document, and splitting at the
+example level puts the same source text on both sides of the train/validation
+line, producing a score that means nothing. Second, a split that cannot mean
+anything is **refused** — below 20 documents or 50 examples the exporter writes
+one unsplit pool and explains why, instead of producing a 2/1 split and calling
+it a dataset.
+
+**The first real export: 3 examples from 3 documents.** Out of 10 candidates:
+2 documents rejected as too short, 5 runs rejected for having no stored answer.
+The split was refused. That is the Definition of Done working — it asked for
+"an honest count of how many examples actually cleared it", and 3 is the honest
+count. The dataset card says in its own words that the data is **not fit for
+fine-tuning** and **not a measure of truth**.
+
+**The same defect, found a third time.** The final answer was computed, returned
+in the HTTP response, and discarded — exactly as run metrics were before
+migration 0004 and the agent trace before 0006. It surfaced because the exporter
+needed the answer text and there was nothing to read. `runs.answer` and
+`runs.citations` now exist. The pattern is worth naming: anything this system
+produces and does not store cannot later be measured, compared or exported, and
+that cost is always discovered later than the cost of storing it.
 
 ---
 

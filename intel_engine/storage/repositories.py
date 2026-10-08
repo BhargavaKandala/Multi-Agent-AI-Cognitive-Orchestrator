@@ -27,8 +27,9 @@ from .db import engine
 from .models import (briefs, chunks, contradictions, decisions, documents,
                      entities, entity_aliases, finding_entities,
                      finding_locations, findings, relationship_evidence,
-                     evaluations, relationships, retrievals,
-                     runs, source_analyses, sources)
+                     dataset_versions, evaluations,
+                     relationships, retrievals, runs,
+                     source_analyses, sources)
 
 # Columns `recent_documents` returns, in v1's order. The offline-fallback path in
 # api.py builds a ProcessedArticle from exactly these keys.
@@ -433,6 +434,44 @@ def finish_run(run_id: str, *, status: str, source_count: int | None = None,
         conn.execute(update(runs).where(runs.c.run_id == run_id).values(**values))
 
 
+def save_dataset_version(**kw) -> int:
+    """Record one export. Returns the version id."""
+    with engine().begin() as conn:
+        return conn.execute(
+            insert(dataset_versions).values(
+                label=kw["label"],
+                criteria=json.loads(json.dumps(kw["criteria"], default=str)),
+                examples_total=kw.get("examples_total", 0),
+                examples_train=kw.get("examples_train", 0),
+                examples_validation=kw.get("examples_validation", 0),
+                documents=kw.get("documents", 0),
+                candidates=kw.get("candidates", 0),
+                rejected=json.loads(json.dumps(kw.get("rejected", {}),
+                                               default=str)),
+                duplicates_removed=kw.get("duplicates_removed", 0),
+                split_usable=bool(kw.get("split_usable", False)),
+                split_reasons=json.loads(json.dumps(
+                    kw.get("split_reasons", []), default=str)),
+                content_hash=kw.get("content_hash"),
+                created_at=_now(),
+            ).returning(dataset_versions.c.dataset_version_id)).scalar_one()
+
+
+def dataset_versions_list(limit: int = 50) -> list[dict]:
+    """Every export, newest first."""
+    with engine().connect() as conn:
+        rows = conn.execute(
+            select(dataset_versions)
+            .order_by(dataset_versions.c.created_at.desc())
+            .limit(max(1, min(limit, 500)))).mappings().all()
+    out = []
+    for r in rows:
+        d = dict(r)
+        d["created_at"] = d["created_at"].isoformat() if d["created_at"] else None
+        out.append(d)
+    return out
+
+
 def save_evaluation(run_id: str, ev_dict: dict) -> int:
     """Store one grading of a run. Returns the evaluation id.
 
@@ -536,7 +575,8 @@ def evaluation_summary() -> dict:
 
 def finish_agent_run(run_id: str, *, status: str, elapsed_s: float | None = None,
                      trace: dict | None = None, parent_run_id: str | None = None,
-                     metrics: dict | None = None) -> None:
+                     metrics: dict | None = None, answer: str | None = None,
+                     citations: list | None = None) -> None:
     """Close out a multi-agent run, retaining its trace.
 
     Separate from `finish_run` because a multi-agent run has no `source_count`
@@ -551,6 +591,11 @@ def finish_agent_run(run_id: str, *, status: str, elapsed_s: float | None = None
             values["metrics"] = json.loads(json.dumps(metrics, default=str))
         if parent_run_id is not None:
             values["parent_run_id"] = parent_run_id
+        # Sprint 9: store the answer, not just the fact that there was one.
+        if answer is not None:
+            values["answer"] = answer
+        if citations is not None:
+            values["citations"] = json.loads(json.dumps(citations, default=str))
         conn.execute(update(runs).where(runs.c.run_id == run_id).values(**values))
 
 

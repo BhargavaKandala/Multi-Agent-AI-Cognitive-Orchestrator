@@ -235,7 +235,9 @@ def research(question: str, *, parallel: bool | None = None,
                     "composite": (round(evaluation.composite, 3)
                                   if evaluation else None),
                     "revisions": evaluation.revisions if evaluation else 0,
-                })
+                },
+                answer=answer_text,
+                citations=[c.as_dict() for c in ordered])
         except Exception:
             pass
         # The score is the thing this sprint exists to plot, so it gets its own
