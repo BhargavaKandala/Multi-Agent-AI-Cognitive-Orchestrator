@@ -56,18 +56,33 @@ def _content_hash(content: str) -> str:
     return hashlib.sha256((content or "").encode("utf-8")).hexdigest()
 
 
-def upsert_document(article, query: str = "") -> str:
+def upsert_document(article, query: str = "",
+                    source_id: int | None = None,
+                    doc_type: str | None = None) -> str:
     """Store (or refresh) one article. Returns its doc_id — the provenance key.
 
     Matches v1's upsert semantics: on a repeat of the same document, only the
     content and the retrieval timestamp are refreshed. Title, URL and the query
     that first surfaced it are left as originally recorded, so the document's
     discovery history is not rewritten by a later re-fetch.
+
+    `source_id` and `doc_type` are OPTIONAL additions, not a signature change:
+    every existing caller keeps working untouched, which is what the Sprint 1
+    contract actually requires.
+
+    They exist because the Sprint 8 analytics found that 33 of 42 documents had
+    NO source attribution at all and therefore defaulted to authority tier 5 —
+    the lowest. Those were all the ones that arrived through `/api/run`, which
+    had no way to say where they came from. A document with no source cannot be
+    weighted by authority, cannot appear in the source explorer, and silently
+    drags every tier statistic downward.
     """
     uid = doc_id_for(article.url, article.title)
     content = getattr(article, "content", None)
     stmt = pg_insert(documents).values(
         doc_uid=uid,
+        source_id=source_id,
+        doc_type=doc_type,
         publisher=getattr(article, "source", None),
         url=getattr(article, "url", None),
         title=getattr(article, "title", None),
@@ -87,6 +102,13 @@ def upsert_document(article, query: str = "") -> str:
             # it; never overwrite a known image with NULL.
             "image_url": func.coalesce(
                 pg_insert(documents).excluded.image_url, documents.c.image_url),
+            # Same rule for attribution: a later fetch that does not know the
+            # source must not erase one that did. COALESCE on the EXCLUDED value
+            # first so a newly-supplied source wins, but NULL never overwrites.
+            "source_id": func.coalesce(
+                pg_insert(documents).excluded.source_id, documents.c.source_id),
+            "doc_type": func.coalesce(
+                pg_insert(documents).excluded.doc_type, documents.c.doc_type),
         },
     )
     with engine().begin() as conn:

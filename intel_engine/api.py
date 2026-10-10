@@ -49,6 +49,12 @@ import intelligence
 # room to drop off-topic sources and still deliver `count` on-topic ones.
 RELEVANCE_OVERFETCH = int(os.getenv("RELEVANCE_OVERFETCH", "3"))
 
+# Below this many characters a document was fetched but not really read, so
+# analysing it costs a full reasoning pass and yields almost nothing. Found by
+# the Sprint 8 analytics: 8 documents in the corpus sit under it, one at 14
+# characters. The ingestion path has always rejected these; the run path did not.
+MIN_ANALYSABLE_CHARS = int(os.getenv("MIN_ANALYSABLE_CHARS", "400"))
+
 # Where the local model daemon lives — used only to make error messages
 # actionable ("not reachable at <url>"), not to call it. The engine owns the calls.
 OLLAMA_BASE_URL = os.getenv("OLLAMA_BASE_URL", "http://localhost:11434/v1")
@@ -307,8 +313,17 @@ def _workflow(run_id: str, query: str, count: int):
 
     # Persist every fetched source to the local dataset and tag it with its
     # provenance id, so a brief can later be traced back to its exact source.
+    # Attribute these documents to the news source, so they carry a real
+    # authority tier instead of defaulting to 5. Resolved once per run, and
+    # wrapped: a missing registry row must not stop a run from storing its work.
+    try:
+        news_source_id = store.source_ids().get("News aggregate")
+    except Exception:
+        news_source_id = None
+
     for art in articles:
-        art.doc_id = store.upsert_document(art, query=query)
+        art.doc_id = store.upsert_document(
+            art, query=query, source_id=news_source_id, doc_type="news")
 
     _publish(run_id, total=len(articles), fetch_ms=round(fetch_ms, 1),
              stage=f"Retrieved {len(articles)} unique sources")
@@ -400,6 +415,33 @@ def _workflow(run_id: str, query: str, count: int):
         except Exception:
             pass    # the audit row is valuable, not load-bearing
         screened.append((idx, article, routing))
+
+    # THIN DOCUMENTS: fetched but not actually read.
+    #
+    # The Sprint 8 analytics found 8 documents short enough to be worthless —
+    # 14, 93, 97 and 100 characters among them — each of which had cost a full
+    # ~150s reasoning pass and produced near-nothing. The ingestion path already
+    # rejects these; this path never did.
+    #
+    # Deliberately NOT a hard drop. Routing-as-veto once emptied an entire run,
+    # so the rule mirrors the relevance gate's own: deprioritise, and only if
+    # something better survives. A thin document is still analysed when it is
+    # all there is, because a weak answer beats no answer and the length is
+    # recorded either way.
+    thin = [art for _i, art, _r in screened
+            if len((art.content or "").strip()) < MIN_ANALYSABLE_CHARS]
+    substantial = len(screened) - len(thin)
+    if thin and substantial:
+        thin_titles = {a.title for a in thin}
+        for _idx, art, routed in screened:
+            if art.title in thin_titles and routed.route != decision.routing.SKIP:
+                routed.route = decision.routing.SKIP
+                routed.reason = (
+                    f"only {len((art.content or '').strip())} characters of text "
+                    f"were extracted (floor {MIN_ANALYSABLE_CHARS}) — reading it "
+                    f"would cost a full reasoning pass for almost no evidence, "
+                    f"and {substantial} better source(s) survived")
+                metrics["skipped_too_thin"] = metrics.get("skipped_too_thin", 0) + 1
 
     # PRECEDENCE: the deterministic gate outranks the classifier on relevance.
     #
