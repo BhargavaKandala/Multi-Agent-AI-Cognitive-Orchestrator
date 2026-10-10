@@ -301,19 +301,36 @@ def main() -> int:
     check("rounded restatement is NOT a contradiction", agree == [],
           "36,006 vs 36,000 is within tolerance")
 
+    # CONTRACT CHANGED, DELIBERATELY. This previously asserted that a document
+    # disagreeing with itself produced NOTHING. It is still not a *source*
+    # conflict -- but dropping it silently meant the extraction artefact was
+    # never surfaced and so never fixed. It is now reported under its own kind,
+    # which keeps the two situations distinguishable while making both visible.
     same_doc = intelligence.detect([
         row(1, 10, 100, "A", "Allocation is Rs 36,006 crore"),
         row(2, 10, 100, "A", "Allocation is Rs 12,000 crore"),
     ])
-    check("one document disagreeing with itself is not a source conflict",
-          same_doc == [], "that is an extraction artefact")
+    check("a document disagreeing with ITSELF is surfaced, not dropped",
+          len(same_doc) == 1, "silently dropping it meant it never got fixed")
+    check("...and is labelled as self-contradiction, not a source conflict",
+          same_doc[0].kind == intelligence.SELF_NUMERIC,
+          "an extraction artefact and a source disagreement need different fixes")
+    check("...and says so in the detail", "extraction artefact" in same_doc[0].detail)
 
     dates = intelligence.detect([
         row(1, 10, 100, "A", "The scheme was approved", ev=date(2026, 3, 1)),
         row(2, 11, 200, "B", "The scheme was approved", ev=date(2026, 5, 1)),
     ])
-    check("conflicting dates are detected", len(dates) == 1
-          and dates[0].kind == "date_mismatch")
+    check("diverging dates across two sources are detected", len(dates) == 1)
+    # Named DIVERGENCE rather than MISMATCH on purpose: two findings about one
+    # body carrying different dates may be two separate events, not a
+    # disagreement. Live data produced exactly that (1953 and 2024 for the same
+    # body), so the label states what the code can actually establish.
+    check("...and labelled divergence, not mismatch",
+          dates[0].kind == intelligence.DATE_DIVERGENCE,
+          "asserting a contradiction the evidence does not support is overclaiming")
+    check("...with the caveat attached",
+          "needs review" in dates[0].detail or "separate" in dates[0].detail)
 
     print("\n=== 10. Persistence and provenance (database) ===")
     health = storage.healthcheck()

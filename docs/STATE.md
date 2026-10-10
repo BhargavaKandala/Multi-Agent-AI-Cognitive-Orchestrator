@@ -39,7 +39,8 @@ has no advantage over asking a model directly.
 
 ## 2. Where it actually is
 
-**Sprint 7 of 10 complete.** Branch `sprint-3-intelligence`; `main` holds the
+**All ten sprints built** (8 partial, 10's experiment blocked — see below).
+Branch `sprint-3-intelligence`; `main` holds the
 stable v1.0.2 demo.
 
 | # | Sprint | State |
@@ -69,11 +70,20 @@ Two paths now exist, and the difference matters:
 /api/ask      RETRIEVE → ANSWER                  (~40-60s, single question)
 ```
 
-**Live dataset** (verified 2026-10-02): 42 documents · 51 source analyses ·
-23 claims · 29 runs · 54 embedded chunks across 34 documents · 12 entities ·
-8 relationships.
+**Live dataset** (verified 2026-10-02, after a corpus-growth session):
+**74 documents** · **120 claims** · **78 entities** · 127 embedded chunks across
+66 documents · 25 documents analysed of 66 usable · every document now carrying
+real source attribution (authority tier 5 is empty).
 
-**Tests:** Sprint 1 **31/31** · Sprint 2 **67/67** · Sprint 3 **77/77** · Sprints 4+5 **66/66** · Sprint 6 **52/52** · Sprint 7 **45/45** · Sprint 8 **46/46** · Sprint 9 **57/57** · Sprint 10 **65/65**.
+`analyse_corpus.py` is the tool that grew the claims. It filled a real gap:
+`ingest.py` grows what is SEARCHABLE and `/api/run` was the only thing that
+produced CLAIMS — and it fetches from the web, so there was no way to analyse a
+document already in the store. 41 usable documents remain un-analysed, at
+roughly 60-115s each.
+
+**Tests:** 31 · 67 · **81** · 66 · 52 · 45 · 46 · **117** · 65 — all passing.
+(Sprint 3 gained four checks for the contradiction fix; Sprint 9 scales with the
+number of exported examples, which is why it rose.)
 No test calls a model — anything a model would decide is stubbed, so a suite
 never changes its verdict based on what a model said that day.
 
@@ -336,13 +346,35 @@ examples — direct evidence for the 30-example floor the preflight enforces.
 Written down because a demo invites the opposite, and because the next person
 to touch this needs to know where the thin ice is.
 
-* **The corpus is too small to corroborate anything.** All 15 distinct claims
-  are `single_source`. Corroboration is implemented and tested; it has simply
-  never had two sources describing the same fact. The number to watch is
-  `independently_corroborated` — it is 0, and that is a property of the corpus,
-  not a bug.
-* **Contradiction detection has never fired on real data.** Code and tests
-  pass; no real contradiction has been observed, for the same reason.
+* **Corroboration cannot fire, and it is NOT a corpus-size problem.** This was
+  reported as "the corpus is too small" for several sprints. That explanation is
+  now disproven: **120 claims across 25 analysed documents produced zero
+  matches.** Corroboration groups claims by `statement_key`, which requires
+  near-identical wording, so two sources stating the same fact in their own
+  words never group and never corroborate.
+
+  Deliberately left as-is, because the failure direction is the safe one.
+  Grouping on shared entities instead — the fix applied to contradiction
+  detection — would assert that two sources confirm each other when they may be
+  saying different things about the same body. Inventing confirmation is far
+  worse here than under-reporting it. A real fix needs **semantic claim
+  matching**, which the embedding model could support and `statement_key`
+  cannot. Until then read `independently_corroborated` as "near-verbatim
+  agreement only", not as "nothing agrees".
+* **Contradiction detection was broken by construction; now fixed.** It grouped
+  candidates by `statement_key` and compared only within a group — but a
+  contradiction is by definition two claims whose statements *differ*, so they
+  always had different keys, never grouped, and were never compared. Proven on
+  live data: one document contained both "launched in 2015" and "launched in
+  2019" about the same policy, and `detect()` returned nothing.
+
+  Now grouped by shared canonical entity + finding type: **8 candidates where
+  there were 0**. Two refinements were needed on the way. Comparing *numbers*
+  across the wider net produced nonsense ("10 key areas" vs "NEP 2020" read as
+  `10 vs 2020`), so numbers are still compared only within a statement group.
+  And same-subject differing dates are labelled `date_divergence`, not
+  `date_mismatch`, because two dates for one body may be two separate events —
+  the live data contained a 1953/2024 pair that is not a disagreement.
 * **Confidence values are uncalibrated.** They rank; they are not probabilities.
   Do not present them as such.
 * **The decision layer's saving is unproven in production.** On the last real

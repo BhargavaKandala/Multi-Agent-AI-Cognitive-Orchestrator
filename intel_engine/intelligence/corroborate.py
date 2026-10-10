@@ -183,34 +183,163 @@ def _numeric_conflict(a: list[float], b: list[float]) -> tuple[float, float] | N
     return a[0], b[0]
 
 
-def detect(rows: list[dict]) -> list[Contradiction]:
-    """Find incompatible claims among findings that describe the same thing.
+# Kinds of contradiction. `self_contradiction` is separated from the
+# cross-source kinds on purpose: one document disagreeing with itself is an
+# EXTRACTION artefact and one source disagreeing with another is a FACT about
+# the sources, and those call for completely different responses. The previous
+# version skipped same-document pairs entirely, which meant extraction
+# artefacts were never surfaced at all.
+NUMERIC_MISMATCH = "numeric_mismatch"
+SELF_NUMERIC = "self_numeric_mismatch"
 
-    Only compares findings in the same statement group AND from different
-    documents: one document disagreeing with itself is an extraction artefact,
-    not a source conflict.
+# DIVERGENCE, NOT MISMATCH, AND THE WORD MATTERS.
+#
+# Two findings about the same body carrying different event dates are not
+# necessarily in conflict: "the UGC issued a notice in 1953" and "the UGC issued
+# a notice in 2024" are both true, and the live data produced exactly that pair.
+# What the code can establish deterministically is "same subject, different
+# date" -- which is a CANDIDATE for review, not a proven disagreement.
+#
+# Calling it `date_mismatch` would assert a contradiction the evidence does not
+# support. Establishing that two claims date the SAME EVENT needs event
+# identity, which this project does not have, so the honest move is to name the
+# limit rather than let the label overclaim.
+DATE_DIVERGENCE = "date_divergence"
+SELF_DATE_DIVERGENCE = "self_date_divergence"
+
+# Kept as aliases so older stored rows and tests stay readable.
+DATE_MISMATCH = DATE_DIVERGENCE
+SELF_DATE = SELF_DATE_DIVERGENCE
+
+
+def candidate_pairs(rows: list[dict]):
+    """Yield pairs of findings that are about the same thing.
+
+    THIS IS THE FIX. The previous version grouped by `statement_key` and only
+    compared within a group — but a contradiction is by definition two claims
+    whose statements DIFFER, so they always normalise to different keys, land in
+    different groups, and were never compared. Contradiction detection could
+    therefore only ever find near-verbatim disagreements, which is almost never
+    where a real contradiction lives.
+
+    Demonstrated on live data: one document contained both "launched in 2015"
+    and "launched in 2019" about the same policy, and `detect()` returned
+    nothing.
+
+    Grouping is now by **shared canonical entity and the same finding type**.
+    `entities.name_key` already folds aliases, acronyms and jurisdictions, so
+    two claims about "UGC" and "University Grants Commission" are recognised as
+    being about the same body — with no similarity threshold anywhere, because a
+    threshold would silently decide which contradictions get found.
+
+    Requiring the same `finding_type` as well stops a funding figure being
+    compared against an enrolment statistic merely because both mention the
+    same ministry.
+    """
+    buckets: dict[tuple, list[dict]] = {}
+    for r in rows:
+        ftype = r.get("finding_type") or ""
+        keys = r.get("entity_keys") or []
+        if keys:
+            for key in keys:
+                buckets.setdefault((key, ftype), []).append(r)
+        else:
+            # FALLBACK, and it matters. A caller passing rows without entity
+            # keys (`all_finding_rows`, or a test fixture) would otherwise land
+            # in no bucket at all and have nothing compared -- which is exactly
+            # the silent-nothing failure this function was rewritten to fix,
+            # reintroduced for a different reason.
+            #
+            # Falling back to the statement key restores the previous narrow
+            # behaviour for those callers: less capable, never silent.
+            buckets.setdefault((r.get("statement_key") or "", ftype),
+                               []).append(r)
+
+    seen: set[tuple[int, int]] = set()
+    for group in buckets.values():
+        for i, a in enumerate(group):
+            for b in group[i + 1:]:
+                ia, ib = a.get("finding_id"), b.get("finding_id")
+                if ia is None or ib is None or ia == ib:
+                    continue
+                # Two claims can share several entities; compare each pair once.
+                pair = (min(ia, ib), max(ia, ib))
+                if pair in seen:
+                    continue
+                seen.add(pair)
+                yield a, b
+
+
+def detect(rows: list[dict]) -> list[Contradiction]:
+    """Find incompatible claims among findings about the same subject.
 
     Nothing is resolved. Both findings stay. The output of this function is the
-    ability to say "sources disagree", never a decision about which is right.
+    ability to say "these disagree", never a decision about which is right.
+
+    THE TWO COMPARISONS ARE GROUPED DIFFERENTLY, AND THAT IS THE POINT.
+
+    **Dates** are compared across the wide net (shared entity + finding type).
+    `event_date` is a typed field with exactly one meaning per finding — the
+    date the thing happened — so two findings about the same policy carrying
+    different event dates genuinely disagree, however differently their
+    statements are worded. This is what catches the real case found in live
+    data: one source saying a policy launched in 2015 and another saying 2019.
+
+    **Numbers** are compared only within a statement group (near-identical
+    wording). A first attempt at this fix compared numbers across the wide net
+    too, and produced immediate nonsense: "10 key areas" against "NEP 2020"
+    read as `10 vs 2020`, and a percentage against a rupee figure read as
+    `2.5 vs 2.79e+07`. Two numbers only contradict each other if they measure
+    the SAME QUANTITY, and sharing an entity does not establish that — whereas
+    near-identical wording does, which is why the original narrow grouping was
+    sound for numbers even though it was useless for dates.
+
+    So the fix is not "widen the net"; it is "widen it for the comparison that
+    survives widening, and leave the other one alone".
+
+    Same-document disagreements are reported under their own kinds rather than
+    skipped, because an extraction artefact is worth seeing.
     """
     found: list[Contradiction] = []
+    seen: set[tuple[int, int]] = set()
+
+    # --- dates: wide net, typed field --------------------------------------
+    for a, b in candidate_pairs(rows):
+        da, db = a.get("event_date"), b.get("event_date")
+        if not (da and db) or str(da) == str(db):
+            continue
+        pair = (min(a["finding_id"], b["finding_id"]),
+                max(a["finding_id"], b["finding_id"]))
+        if pair in seen:
+            continue
+        seen.add(pair)
+        same_doc = a.get("document_id") == b.get("document_id")
+        found.append(Contradiction(
+            a["finding_id"], b["finding_id"],
+            SELF_DATE_DIVERGENCE if same_doc else DATE_DIVERGENCE,
+            f"{da} vs {db}"
+            + (" (same document - likely an extraction artefact)" if same_doc
+               else " (same subject, different dates - may be two separate "
+                    "events rather than a disagreement; needs review)")))
+
+    # --- numbers: narrow net, near-identical wording only ------------------
     for group in group_by_key(rows).values():
         for i, a in enumerate(group):
             for b in group[i + 1:]:
-                if a.get("document_id") == b.get("document_id"):
+                pair = (min(a["finding_id"], b["finding_id"]),
+                        max(a["finding_id"], b["finding_id"]))
+                if pair in seen:
                     continue
-
                 clash = _numeric_conflict(numbers_in(a.get("statement", "")),
                                           numbers_in(b.get("statement", "")))
-                if clash:
-                    found.append(Contradiction(
-                        a["finding_id"], b["finding_id"], "numeric_mismatch",
-                        f"{clash[0]:g} vs {clash[1]:g}"))
+                if not clash:
                     continue
-
-                da, db = a.get("event_date"), b.get("event_date")
-                if da and db and str(da) != str(db):
-                    found.append(Contradiction(
-                        a["finding_id"], b["finding_id"], "date_mismatch",
-                        f"{da} vs {db}"))
+                seen.add(pair)
+                same_doc = a.get("document_id") == b.get("document_id")
+                found.append(Contradiction(
+                    a["finding_id"], b["finding_id"],
+                    SELF_NUMERIC if same_doc else NUMERIC_MISMATCH,
+                    f"{clash[0]:g} vs {clash[1]:g}"
+                    + (" (same document - likely an extraction artefact)"
+                       if same_doc else "")))
     return found

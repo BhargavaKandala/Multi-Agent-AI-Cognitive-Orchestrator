@@ -20,7 +20,7 @@ import hashlib
 import json
 from datetime import datetime, timezone
 
-from sqlalchemy import delete, func, insert, select, update
+from sqlalchemy import delete, func, insert, select, text, update
 from sqlalchemy.dialects.postgresql import insert as pg_insert
 
 from .db import engine
@@ -1126,6 +1126,42 @@ def list_relationships(*, limit: int = 60) -> list[dict]:
     )
     with engine().connect() as conn:
         return [dict(r) for r in conn.execute(stmt).mappings().all()]
+
+
+def finding_rows_with_entities(limit: int = 2000) -> list[dict]:
+    """Findings plus the canonical entity keys each one is about.
+
+    Needed by contradiction detection. Grouping candidate pairs by shared
+    ENTITY is the only workable basis: a contradiction is by definition two
+    claims that say different things, so they can never share a statement key.
+    `entities.name_key` is already canonical (aliases, acronyms and
+    jurisdictions folded), so it identifies subject matter without any
+    similarity threshold.
+    """
+    with engine().connect() as conn:
+        rows = conn.execute(text("""
+            SELECT f.finding_id, f.document_id, f.statement, f.statement_key,
+                   f.finding_type, f.event_date, d.source_id, s.name AS source_name,
+                   COALESCE(
+                       array_agg(DISTINCT e.name_key)
+                       FILTER (WHERE e.name_key IS NOT NULL),
+                       ARRAY[]::text[]) AS entity_keys
+            FROM findings f
+            JOIN documents d USING (document_id)
+            LEFT JOIN sources s ON s.source_id = d.source_id
+            LEFT JOIN finding_entities fe ON fe.finding_id = f.finding_id
+            LEFT JOIN entities e ON e.entity_id = fe.entity_id
+            GROUP BY f.finding_id, f.document_id, f.statement, f.statement_key,
+                     f.finding_type, f.event_date, d.source_id, s.name
+            ORDER BY f.finding_id
+            LIMIT :lim
+        """), {"lim": max(1, min(limit, 20000))}).mappings().all()
+    out = []
+    for r in rows:
+        d = dict(r)
+        d["entity_keys"] = list(d.get("entity_keys") or [])
+        out.append(d)
+    return out
 
 
 def all_finding_rows(limit: int = 2000) -> list[dict]:

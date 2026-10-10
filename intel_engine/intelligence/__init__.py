@@ -23,6 +23,9 @@ Two invariants hold across all of it:
   every time, and a knowledge base whose identity rules drift is not one.
 """
 
+from .corroborate import (DATE_DIVERGENCE, SELF_NUMERIC,  # noqa: F401
+                          SELF_DATE_DIVERGENCE, NUMERIC_MISMATCH,
+                          candidate_pairs)
 from .corroborate import (CONTRADICTED, INDEPENDENT, MULTI, SINGLE,
                           Contradiction, Corroboration, assess, assess_all,
                           detect, group_by_key)
@@ -40,7 +43,8 @@ __all__ = [
     "merge_candidates",
     "persist_extraction", "record_decisions", "record_contradictions",
     "resolve_entity", "PersistReport",
-    "assess", "assess_all", "detect", "group_by_key",
+    "assess", "assess_all", "detect", "group_by_key", "DATE_DIVERGENCE", "SELF_NUMERIC",
+    "SELF_DATE_DIVERGENCE", "NUMERIC_MISMATCH", "candidate_pairs",
     "Corroboration", "Contradiction",
     "SINGLE", "MULTI", "INDEPENDENT", "CONTRADICTED",
     "ExtractionResult", "ExtractedFinding", "ValidationReport",
