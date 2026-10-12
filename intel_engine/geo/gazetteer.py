@@ -103,6 +103,12 @@ _ALIASES: dict[str, str] = {
     "govt of india": "India",
     "government of india": "India",
     "goi": "India",
+    # ISO codes. Live data produced "IN" as a location, which is India.
+    "in": "India",
+    "ind": "India",
+    # "J-K" now folds to "j k" once hyphens are separators, so both spellings
+    # of the abbreviation need an entry.
+    "j k": "Jammu and Kashmir",
     "centre": "India",
     "orissa": "Odisha",
     "pondicherry": "Puducherry",
@@ -153,7 +159,10 @@ _ALIASES: dict[str, str] = {
 def _fold(raw: str) -> str:
     """Normalise a place name for lookup. Deterministic."""
     s = (raw or "").strip().lower()
-    for ch in ".,'\"()":
+    # Hyphens and slashes separate parts of a place name rather than belonging
+    # to it. Live data produced "J-K", which failed to resolve because the
+    # hyphen survived folding while the alias was written "j&k" -> "j and k".
+    for ch in ".,'\"()-/":
         s = s.replace(ch, " ")
     s = s.replace("&", " and ")
     return " ".join(s.split())

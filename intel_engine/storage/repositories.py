@@ -456,6 +456,64 @@ def finish_run(run_id: str, *, status: str, source_count: int | None = None,
         conn.execute(update(runs).where(runs.c.run_id == run_id).values(**values))
 
 
+def save_finding_embedding(finding_id: int, vector: list, model: str) -> None:
+    """Store one claim's vector."""
+    with engine().begin() as conn:
+        conn.execute(
+            update(findings)
+            .where(findings.c.finding_id == finding_id)
+            .values(embedding=vector, embedding_model=model))
+
+
+def findings_needing_embedding(limit: int = 500) -> list[dict]:
+    """Claims with no vector yet."""
+    with engine().connect() as conn:
+        rows = conn.execute(
+            select(findings.c.finding_id, findings.c.statement)
+            .where(findings.c.embedding.is_(None))
+            .order_by(findings.c.finding_id)
+            .limit(max(1, min(limit, 5000)))).mappings().all()
+    return [dict(r) for r in rows]
+
+
+def findings_with_embeddings(embedding_model: str | None = None,
+                             limit: int = 2000) -> list[dict]:
+    """Claims carrying a vector, with their source identity.
+
+    Filtered to ONE embedding model when given: vectors from different models
+    are not comparable, and a similarity score computed across them would look
+    reasonable and mean nothing.
+    """
+    q = (select(findings.c.finding_id, findings.c.statement,
+                findings.c.statement_key, findings.c.finding_type,
+                findings.c.embedding, findings.c.embedding_model,
+                findings.c.document_id, documents.c.source_id,
+                documents.c.content_hash, sources.c.name.label("source_name"))
+         .select_from(findings.join(documents,
+                                    findings.c.document_id == documents.c.document_id)
+                      .outerjoin(sources, documents.c.source_id == sources.c.source_id))
+         .where(findings.c.embedding.isnot(None))
+         .limit(max(1, min(limit, 20000))))
+    if embedding_model:
+        q = q.where(findings.c.embedding_model == embedding_model)
+    with engine().connect() as conn:
+        return [dict(r) for r in conn.execute(q).mappings().all()]
+
+
+def claim_embedding_stats() -> dict:
+    with engine().connect() as conn:
+        total = conn.execute(select(func.count()).select_from(findings)).scalar() or 0
+        done = conn.execute(select(func.count()).select_from(findings)
+                            .where(findings.c.embedding.isnot(None))).scalar() or 0
+        models_seen = {k: v for k, v in conn.execute(
+            select(findings.c.embedding_model, func.count())
+            .where(findings.c.embedding_model.isnot(None))
+            .group_by(findings.c.embedding_model)).all()}
+    return {"claims": total, "embedded": done,
+            "embedding_models": models_seen,
+            "mixed_models": len(models_seen) > 1}
+
+
 def save_dataset_version(**kw) -> int:
     """Record one export. Returns the version id."""
     with engine().begin() as conn:

@@ -389,6 +389,17 @@ findings = Table(
     # measurements record their instrument.
     Column("extraction_method", Text, nullable=False),
     Column("extraction_model", Text),
+    # SEMANTIC CORROBORATION. `statement_key` requires near-identical wording,
+    # and 120 claims across 25 documents produced ZERO matches -- so two sources
+    # stating one fact in their own words never corroborated. A vector compares
+    # meaning rather than wording, which is the comparison the key cannot make.
+    #
+    # Stored rather than computed on demand because corroboration is calculated
+    # ON READ by design, and embedding 120+ statements per request is not an
+    # option at ~2s each. `embedding_model` travels with it for the same reason
+    # it does on `chunks`: vectors from different models are not comparable.
+    Column("embedding", JSONB),
+    Column("embedding_model", Text),
     Column("created_at", DateTime(timezone=True), nullable=False,
            server_default=func.now()),
     Index("ix_findings_document_id", "document_id"),

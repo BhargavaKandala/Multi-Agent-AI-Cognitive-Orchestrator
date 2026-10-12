@@ -15,7 +15,11 @@ Nothing outside this package should import `models` or build its own SQL.
 from .db import DATABASE_URL, dispose, engine, explain_db_error, healthcheck
 from .repositories import (
     all_finding_rows,
+    claim_embedding_stats,
     finding_rows_with_entities,
+    findings_needing_embedding,
+    findings_with_embeddings,
+    save_finding_embedding,
     agent_runs,
     begin_run,
     chunk_stats,
@@ -72,6 +76,9 @@ __all__ = [
     # new in Sprint 9 - dataset exports
     "save_dataset_version", "dataset_versions_list",
     "finding_rows_with_entities",
+    # semantic corroboration
+    "save_finding_embedding", "findings_needing_embedding",
+    "findings_with_embeddings", "claim_embedding_stats",
     # new in Sprint 2 — the ingestion path
     "upsert_source", "source_ids", "ingest_document", "content_hash_exists",
     "corpus_stats",

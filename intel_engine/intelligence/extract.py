@@ -38,7 +38,23 @@ Extract each distinct factual claim the document ACTUALLY STATES. For each one:
   - statement: one self-contained sentence, in your own words, stating the fact.
     It must stand alone without the document. Include figures and names.
   - entities: the organisations, people, programmes or places named IN THAT CLAIM
-  - locations: country/state/district/city, only if the claim names a place
+  - locations: fill the MOST SPECIFIC level the claim actually names.
+      * If it names a state, district or city, you MUST fill that field.
+        "country": "India" on its own is almost never the right answer — every
+        claim in this corpus is about India, so country alone carries no
+        information and makes the claim unmappable.
+      * Put the state in "state", the city in "city". Fill country as well.
+      * Only country-level is correct when the claim genuinely concerns the
+        whole country ("the national policy applies across India").
+      * Omit locations entirely if the claim names no place at all. An empty
+        list is better than a wrong or vague one.
+    Examples:
+      "Tamil Nadu raised its education budget"
+          -> {{"country": "India", "state": "Tamil Nadu"}}
+      "The UGC issued a notice from New Delhi"
+          -> {{"country": "India", "state": "Delhi", "city": "New Delhi"}}
+      "Enrolment rose nationwide"
+          -> {{"country": "India"}}
   - event_date: YYYY-MM-DD, only if the claim gives a date
   - confidence: 0-1, how plainly the document states it
 
