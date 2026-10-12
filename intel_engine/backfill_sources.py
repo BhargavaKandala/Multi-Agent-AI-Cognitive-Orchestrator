@@ -1,4 +1,17 @@
-"""One-off: attribute historical `/api/run` documents to the news source.
+"""ONE-OFF, ALREADY RUN. Kept as a record, not part of any routine.
+
+This attributed the historical `/api/run` documents that predated source
+registration. It has served that purpose; the ingestion path now sets
+`source_id` itself, so a normal corpus never needs this.
+
+Safe to re-run: it touches only rows where `source_id IS NULL`, and `--dry-run`
+reports before writing. The one caveat worth knowing is that it attributes
+every unattributed document to "News aggregate" (tier 4), which was correct for
+the batch it was written for — all of them had `first_query` set and news
+publishers, verified first — but would be WRONG for, say, an unattributed
+government PDF. Check what is actually unattributed before running it again.
+
+One-off: attribute historical `/api/run` documents to the news source.
 
 WHY THIS EXISTS
 

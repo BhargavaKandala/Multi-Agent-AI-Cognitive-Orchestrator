@@ -27,7 +27,7 @@ than it does today. And you can ask the stored knowledge directly, without
 fetching anything new, in about a minute instead of eight.
 
 **By the numbers:** 8 database migrations, 18 database tables, 27 API endpoints,
-and **506 automated checks across nine suites** — none of which call an AI model.
+and **806 automated checks across eleven suites** — none of which call an AI model.
 
 **All ten planned sprints now have code.** Two have honest gaps, described in
 §7: the map has only one place to plot, and the fine-tuning experiment has no
@@ -51,7 +51,7 @@ GPU to run on. Both come back to the same constraint — the archive is small.
 | **Quality** | Nothing measured | Every run graded by fixed rules, scores stored and plottable |
 | **Geography** | Nothing | 36 states and union territories with real coordinates |
 | **Training data** | Nothing | Versioned export with a declared quality bar |
-| **Tests** | None | 506 checks across 9 suites |
+| **Tests** | None | 806 checks across 11 suites |
 
 ---
 
@@ -363,6 +363,64 @@ The comparison tool can return **"not worth it"** as a real verdict, which the
 plan explicitly asked for. A fine-tuned model is another thing to maintain, so a
 tiny improvement genuinely does not pay for itself.
 
+
+### Sprint 11 — Try to cross-check by meaning, and fail honestly
+
+The system could never tell that two sources were saying the same thing in
+different words, because it compared facts by their *wording*. The obvious fix
+is to compare *meaning* instead, using the same AI that powers the search.
+
+**It was built, measured, and does not work.** Not "needs tuning" — does not
+work. Every pair it accepted was wrong in the same way: same subject, different
+statement. "NEP 2020 emphasises foundational literacy" and "NEP 2020 is a
+policy that claims to bring about changes" scored 0.94 out of 1. The AI is
+measuring *what the sentence is about*, not *what it says about it*.
+
+The number that settled it: a wrong match scored **0.942** while a genuinely
+matching pair scored **0.937**. The wrong answer ranked *above* the right one,
+so there is no cut-off that keeps the good matches and drops the bad ones. That
+is not a threshold problem, and no amount of adjustment fixes it.
+
+So it ships set to a level where it reports nothing, kept as a tool for looking
+at pairs by hand, and **deliberately connected to nothing else** — a test
+enforces that, so it cannot later be wired into a score by accident.
+
+Four guards were built into it from the start, and one earned its place
+immediately: **figures must agree**. Without it, "funding rose to ₹36,006
+crore" and "funding rose to ₹12,000 crore" would have been reported as
+confirming each other.
+
+### Sprint 12 — Ask it a fixed set of questions
+
+Every claim of improvement until now had nothing to compare against. This sprint
+built the thing that fixes that: **fourteen questions with agreed expectations**,
+locked with a checksum.
+
+The checksum is the point. The way a test set stops being fixed is never
+dishonest — someone reads a failure, decides the expected answer was wrong,
+corrects it, re-runs, and the score improves. Now the checksum changes when the
+questions change, and two results from different question sets simply refuse to
+be compared.
+
+**Four of the fourteen questions are ones it should refuse** — the collection
+genuinely cannot answer them. A test set made only of answerable questions
+rewards a system that always says something, which is the exact failure this
+project exists to avoid.
+
+**The result:** ten of fourteen passed, **four of four refusals correct, zero
+fabrications, zero wrong answers.** Every failure was the system being too
+cautious. That asymmetry is the whole argument for the design, and this is the
+first time it has been a measurement rather than a claim.
+
+The harness **withholds the overall score** until a human has agreed the
+expected answers, because scoring against an expectation nobody has approved
+only measures agreement with whoever wrote it.
+
+Its very first run paid for itself. It showed the system declining a question
+the collection *could* answer — which led to a defect where text passages were
+being cut mid-word, 39 of 138 of them, each one ranking highly on keywords and
+handing the AI text that read as gibberish.
+
 ---
 
 ## 5. Problems found and fixed
@@ -434,7 +492,7 @@ has already blocked a compiled library *mid-session*, that is a poor trade for a
 So the vectors live in PostgreSQL. This is not a departure from the plan: the
 chunk identifier was designed from Sprint 1 to be shared with ChromaDB, so
 adopting it later is a rebuild rather than a migration. Brute-force comparison
-over 54 chunks takes milliseconds; an approximate index solves a problem this
+over 139 chunks takes milliseconds; an approximate index solves a problem this
 dataset does not have yet.
 
 ---

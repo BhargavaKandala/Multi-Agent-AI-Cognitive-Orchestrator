@@ -149,7 +149,7 @@ intel_engine/
 
   storage/
     db.py             engine, pooling, actionable errors
-    models.py         16 tables (incl. `retrievals`; `chunks` now carries vectors)
+    models.py         19 tables (incl. `retrievals`; `chunks` now carries vectors)
     repositories.py   the only module that writes SQL
     migrate_sqlite.py one-time v1 import
 

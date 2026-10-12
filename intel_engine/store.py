@@ -1,4 +1,21 @@
-"""Local knowledge store — the dataset layer (stdlib sqlite3, no new dependency).
+"""LEGACY (v1) local knowledge store — SQLite. NOT the current datastore.
+
+**Do not write new code against this module.** The live datastore is
+PostgreSQL, reached through the `storage/` package (19 tables, Alembic
+migrations `0001`-`0009`). This file is retained for exactly two reasons:
+
+  1. `storage/migrate_sqlite.py` reads it to move a v1 database into v2;
+  2. `tests/test_sprint1_storage.py` imports it as `v1_store` to prove that
+     migration still works.
+
+It is kept rather than deleted because deleting it would silently break the
+upgrade path for anyone still holding a v1 `engine.db` — but it describes a
+two-table design the project outgrew, and the text below is about v1, not
+about how the system works today.
+
+--- original v1 docstring follows ---
+
+Local knowledge store — the dataset layer (stdlib sqlite3, no new dependency).
 
 Every fetched article and every generated finding is persisted here, so the
 project stops being "an LLM prompt and nothing else" and starts accumulating a

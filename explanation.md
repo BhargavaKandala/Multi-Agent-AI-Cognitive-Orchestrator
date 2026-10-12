@@ -206,7 +206,7 @@ narrow roles each do one job.
 
 ### `storage/`
 - `db.py` — the database connection, with error messages that tell you what to do
-- `models.py` — all 16 tables
+- `models.py` — all 19 tables
 - `repositories.py` — **the only file allowed to write SQL**, so queries cannot
   get scattered across the project
 - `migrate_sqlite.py` — a one-off import of the old data

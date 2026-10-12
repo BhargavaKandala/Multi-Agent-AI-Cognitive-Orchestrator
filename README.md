@@ -43,8 +43,18 @@ judgement — all three documented in `docs/STATE.md`. Branch
 
 ## Documentation
 
-**Start with [`docs/STATE.md`](docs/STATE.md)** — one page saying where the
-project actually stands, what is weak, and what to do next.
+Twelve files is a lot. **Pick by what you are trying to do**, rather than
+reading them in order:
+
+| If you want to… | Read |
+|---|---|
+| **show this to someone** | [`PRESENTING.md`](PRESENTING.md) — a step-by-step script for a live demo |
+| **report a week's progress** | [`reports/2026-10-12-weekly-report.md`](reports/2026-10-12-weekly-report.md) — plain English, with the measured numbers |
+| **pick the work back up** | [`docs/STATE.md`](docs/STATE.md) — current state, weaknesses, next action |
+| **understand the code** | [`explanation.md`](explanation.md) — what every file does |
+| **run it** | the Quick start below |
+
+Everything else is reference:
 
 | File | What it is |
 |---|---|
@@ -59,7 +69,7 @@ project actually stands, what is weak, and what to do next.
 | [`docs/DECISION_LAYER.md`](docs/DECISION_LAYER.md) | how it decides what deserves deep reading |
 | [`docs/DEVELOPMENT.md`](docs/DEVELOPMENT.md) | setup, tests, troubleshooting |
 | [`CONTEXT.md`](CONTEXT.md) | change log — history, not current state |
-| [`reports/`](reports/) | dated progress reports |
+| [`reports/`](reports/) | dated progress reports, newest [`2026-10-12`](reports/2026-10-12-weekly-report.md) |
 
 ---
 
