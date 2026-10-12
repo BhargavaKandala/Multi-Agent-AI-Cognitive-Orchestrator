@@ -93,7 +93,16 @@ def _split_long(text: str, start: int) -> list[tuple[str, int, int]]:
         if buf and len(buf) + 1 + len(s) > TARGET_CHARS:
             out.append((buf, buf_start, buf_start + len(buf)))
             # Start the next chunk with the tail of this one.
-            tail = buf[-OVERLAP_CHARS:] if len(buf) > OVERLAP_CHARS else buf
+            #
+            # THE tail must begin at a word. `buf[-OVERLAP_CHARS:]` took
+            # exactly the last 200 characters, which lands mid-word almost
+            # every time, and the next chunk then STARTS with that fragment:
+            # "istricts including Pherzawl", "wareness and attitude towards
+            # inclusion". See the note below for why that is not cosmetic.
+            # Word-aligning costs at most `_WORD_LOOKBACK` extra characters of
+            # overlap, far inside the context budget at the top of this file.
+            tail = (buf[_word_boundary(buf, len(buf) - OVERLAP_CHARS):]
+                    if len(buf) > OVERLAP_CHARS else buf)
             buf = (tail + " " + s).strip()
             buf_start = max(start, cursor - len(tail))
         else:
@@ -105,18 +114,22 @@ def _split_long(text: str, start: int) -> list[tuple[str, int, int]]:
     # A single sentence longer than the ceiling: cut it. Recorded rather than
     # hidden, because it is the one case where a chunk can end mid-thought.
     #
-    # It used to also end mid-WORD, and that was not cosmetic. Documents whose
-    # text carries no sentence punctuation — scraped pages, run-together prose —
-    # fall through to this branch, and a hard slice produced chunks beginning
-    # "tion of questions to be determined until the process is over". Those
-    # fragments still match on keywords, so they RANK TOP, and the model is then
-    # handed what reads as garbled text and declines. Measured: `/api/ask` was
-    # given six passages about the UGC equity regulations and answered
-    # NOT_IN_CORPUS — the material was retrieved and unreadable, not absent.
+    # WHY MID-WORD CUTS ARE NOT COSMETIC. A chunk beginning "tion of questions
+    # to be determined until the process is over" still matches on keywords, so
+    # it RANKS TOP, and the model is handed what reads as garbled text and
+    # declines. Measured: `/api/ask` was given six relevant passages about the
+    # UGC equity regulations and answered NOT_IN_CORPUS — the material was
+    # retrieved and unreadable, not absent. The frozen evaluation set found
+    # this on its first run.
     #
-    # Cutting at the nearest space instead is strictly better: a whole word
-    # costs at most `_WORD_LOOKBACK` characters of chunk length and no chunk
-    # starts mid-word.
+    # THERE WERE TWO CUT SITES, AND THE FIRST FIX ONLY ADDRESSED THIS ONE.
+    # This branch is the rare path: it needs a single "sentence" longer than
+    # twice the ceiling, which in practice means text with no sentence
+    # punctuation at all. The common path is the overlap tail above, taken by
+    # any over-long paragraph with ordinary punctuation. Fixing only this one
+    # and re-indexing the whole corpus left the mid-word count at exactly 39 of
+    # 138, unchanged — which is how the second site was found. A fix that
+    # cannot be measured end to end is a fix that has not been verified.
     final: list[tuple[str, int, int]] = []
     for t, a, b in out:
         while len(t) > TARGET_CHARS * 2:

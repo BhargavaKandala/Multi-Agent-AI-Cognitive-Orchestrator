@@ -513,9 +513,18 @@ the corpus could answer, which led to the chunker defect below. That is what the
 set is for — the alternative was continuing to attribute refusals to a thin
 corpus.
 
-**Then: re-run `--reindex` coverage and re-measure.** 39 of 138 chunks began
-mid-word before the chunker fix; the fix cannot be credited until the index is
-rebuilt and the same questions are asked again.
+**Chunking is fixed and re-measured: 0 of 139 chunks begin mid-word, from 39
+of 138.** Worth knowing that it took two attempts. There were two places that
+cut text — a rare hard-slice branch and the overlap tail on the common
+sentence path — and the first fix closed only the rare one. Rebuilding the
+whole index afterwards left the count at *exactly* 39, which is what exposed
+the second site. The test added with the first fix exercised only the rare
+path, so it passed throughout; a test written from the same wrong hypothesis
+as the fix confirms the hypothesis, not the behaviour.
+
+`index_corpus --reindex` exists because of this: `documents_needing_chunks`
+excludes anything already chunked, so a chunker fix could not otherwise reach
+the stored index at all.
 
 ---
 

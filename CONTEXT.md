@@ -111,15 +111,35 @@ Rollback issue is in the news after the Central Government told the Supreme
 anyway. Since Sprint 6 the docs have said the agents refuse because the corpus
 lacks the detail. Here the corpus demonstrably had it.
 
-**The cause was a chunker defect, and it was not cosmetic.** Documents whose
-text carries no sentence punctuation fall through to an over-long branch that
-cut at a character offset, producing chunks that began mid-word: "tion of
-questions to be determined until the process is over". **Measured: 39 of 138
-stored chunks (28%) began mid-word.** Those fragments still match on keywords,
-so they rank TOP, and the model is handed what reads as garbled text and
-declines. Cutting at the nearest space instead costs at most 120 characters of
-chunk length and is strictly better; a bounded lookback keeps input with no
-spaces at all (a long URL, a base64 blob) from stalling.
+**The cause was a chunker defect, and it was not cosmetic.** Chunks that begin
+mid-word — "tion of questions to be determined until the process is over" —
+still match on keywords, so they rank TOP, and the model is handed what reads
+as garbled text and declines. **Measured: 39 of 138 stored chunks (28%) began
+mid-word.**
+
+**There were TWO cut sites, and the first fix only closed one of them.** The
+rare branch hard-slices a single "sentence" longer than twice the ceiling,
+reached only by text with no sentence punctuation at all. The common one is the
+**overlap tail** on the sentence path — `buf[-OVERLAP_CHARS:]` took exactly the
+last 200 characters, which lands mid-word almost every time, and the next chunk
+then *starts* with that fragment. Any over-long paragraph with ordinary
+punctuation goes through it.
+
+How the second site was found is the part worth keeping: after fixing only the
+rare branch and rebuilding the entire index, the count was **still exactly 39
+of 138** — unchanged. The surviving fragments all had lost one or two leading
+characters ("istricts including Pherzawl", "wareness and attitude"), which is
+precisely the signature of a fixed-width backward slice. Both sites now
+word-align through one helper, costing at most 120 extra characters of overlap,
+with a bounded lookback so input containing no spaces at all (a long URL, a
+base64 blob) still advances instead of stalling. **Re-measured against real
+document text: 0 of 139 chunks begin mid-word.**
+
+The test was complicit, and that is the more useful lesson. The case added
+alongside the first fix exercised only run-on text with no punctuation — the
+rare path — so it passed while 39 real chunks stayed broken. A test written
+from the same wrong hypothesis as the fix confirms the hypothesis rather than
+the behaviour. There is now a case on the punctuated path as well.
 
 **`index_corpus --reindex` was added because no path could reach the damage.**
 `documents_needing_chunks` deliberately excludes anything already chunked, so a

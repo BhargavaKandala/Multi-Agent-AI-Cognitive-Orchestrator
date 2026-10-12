@@ -81,18 +81,38 @@ def main() -> int:
     # be determined", which still match on keywords and so RANK TOP, handing
     # the model text that reads as garbled. Measured: /api/ask was given six
     # passages about the UGC equity regulations and answered NOT_IN_CORPUS.
+    def midword_starts(source: str, pieces) -> list[str]:
+        out = []
+        for c in pieces:
+            at = source.find(c.text)
+            if at > 0 and source[at - 1] not in " \n\t":
+                out.append(c.text[:40])
+        return out
+
+    # THE CASE THAT ACTUALLY BROKE: ordinary punctuated prose, in a paragraph
+    # over the ceiling. This goes through the sentence-boundary path, whose
+    # OVERLAP TAIL took a fixed 200 characters and so began mid-word. The first
+    # version of this test only covered the run-on case below, which is why it
+    # passed while 39 of 138 real chunks stayed broken.
+    prose = ("The University Grants Commission issued the equity regulations "
+             "and the court stayed them shortly afterwards. Officials said the "
+             "matter was under active reconsideration by the Centre. "
+             "Awareness and attitude towards inclusion among institutions "
+             "remains uneven across districts including Pherzawl and Ukhrul. ") * 8
+    punctuated = retrieval.chunk_text(prose)
+    check("punctuated over-long prose chunks into several", len(punctuated) > 1)
+    bad = midword_starts(prose, punctuated)
+    check("no chunk starts mid-word on the SENTENCE path", not bad,
+          f"the overlap tail cut at a fixed offset: {bad[:2]}")
+
     runon = ("the university grants commission promotion of equity "
              "regulations were stayed by the court and the centre is "
              "reconsidering the matter ") * 40
     pieces = retrieval.chunk_text(runon)
     check("a run-on document still chunks", len(pieces) > 1)
-    midword = []
-    for c in pieces:
-        at = runon.find(c.text)
-        if at > 0 and runon[at - 1] not in " \n\t":
-            midword.append(c.text[:40])
-    check("no chunk starts mid-word", not midword,
-          f"fragments rank top and read as garbled: {midword[:2]}")
+    check("no chunk starts mid-word on the run-on path",
+          not midword_starts(runon, pieces),
+          "fragments rank top and read as garbled")
 
     # The guard must not be able to stall or empty a chunk on input with no
     # spaces at all — a long URL, a base64 blob.
