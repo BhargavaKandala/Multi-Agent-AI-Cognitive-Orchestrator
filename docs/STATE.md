@@ -380,11 +380,36 @@ to touch this needs to know where the thin ice is.
   identical claims with clashing numbers are a contradiction, not support — and
   both statements always returned so the judgement can be overruled.
 
-  **Its floor is NOT calibrated against human judgement.** 0.88 errs toward
-  silence; `python -m corroborate_semantic --sweep` prints what each threshold
-  admits so the calibration can be done by reading. Until it is, semantic
-  matches are CANDIDATES and `/api/intelligence/corroboration` remains
-  authoritative.
+  **The floor has now been calibrated, and the result is negative.** Swept
+  over 312 embedded claims across different sources: at every usable floor,
+  *every* admitted pair was a false positive, and all of them share one shape —
+  **same subject, different assertion**. "NEP 2020 gives importance to
+  foundational literacy" and "NEP 2020 is a policy that claims to bring about
+  changes" scored 0.942.
+
+  The cause was measured rather than guessed: the shared subject phrase
+  dominates the vector, and stripping it drops similarity by 0.14–0.29. That
+  fix was then tried and **rejected**, because it does not separate the classes
+  either — false positive 0.769 against true agreement 0.800, which is noise.
+  Whole-statement, the ordering is actually **inverted**: the false positive
+  scored 0.942 against the true agreement's 0.937. **When the wrong answer
+  outranks the right one, the problem is not calibration, it is
+  non-separation, and no threshold fixes it.**
+
+  So the default floor is 0.95, where it admits nothing; the endpoint returns
+  `calibration.status = "measured_negative"` with the figures; and
+  `/api/intelligence/corroboration` stays authoritative. The module is retained
+  as an **inspection tool** — lower the floor deliberately and read pairs.
+  Nothing downstream reads it, which is why a false positive here is contained;
+  a test asserts that containment so it cannot quietly be wired into scoring.
+
+  One real defect fell out of the sweep. `numbers_agree` applied *relative*
+  tolerance to every figure, so the "UGC (Promotion of Equity) Regulations,
+  **2012**" and the "...**2026**" were reported as agreeing: |2012−2026| / 2026
+  is 0.69%, inside the 2% tolerance. They are different instruments. A year is
+  an identifier, not a quantity, and now must match exactly — the same
+  year-versus-quantity conflation that produced `10 vs 2020` in contradiction
+  detection, found in a second place.
 * **Contradiction detection was broken by construction; now fixed.** It grouped
   candidates by `statement_key` and compared only within a group — but a
   contradiction is by definition two claims whose statements *differ*, so they
@@ -464,21 +489,40 @@ Full setup, model creation and troubleshooting: `docs/DEVELOPMENT.md`.
 
 ## 6. The next action
 
-**Grow the corpus. It needs no new code and it now blocks four things.**
+**Build the frozen evaluation set. Everything else is now waiting on it.**
 
-Semantic retrieval, corroboration, contradiction detection and now the
-multi-agent pipeline are all built, tested and starved: 42 documents, every
-claim single-sourced, most documents yielding a single chunk. None can be
-*evaluated* at this size, so building more on top is building on an unmeasured
-foundation.
+"Grow the corpus" was the standing next action for several sprints. It has been
+done and it is no longer the binding constraint:
 
-Sprint 6 demonstrated this directly: the agents refuse most sub-questions
-because the corpus genuinely does not contain the detail they ask for. The
-pipeline is behaving correctly; the archive is thin.
+| | then | now |
+|---|---|---|
+| documents | 42 | 66 (60 analysed) |
+| claims | 23 | **312** |
+| entities | — | 144 |
+| locations with coordinates | 12, all country-level | **135 of 155**, 15 state + 96 city |
+| claims embedded | 0 | 312 |
+
+What that growth revealed is that the remaining blockers are *measurement*
+blockers, not data ones. Two things were built this session, measured, and
+found to be limited by the absence of labels rather than by corpus size:
+semantic corroboration cannot be calibrated into usefulness without labelled
+pairs, and the fine-tuning harness cannot report an improvement without a
+frozen set to compare against.
+
+So: **10–20 questions with agreed answers, committed and never edited.** Until
+that exists, no claim of the form "this change made it better" can be
+supported — which is the one claim the project most needs to be able to make.
+
+Second, now cheap and worth doing: the corpus still needs *precision*, not just
+volume. Ingestion previously had no positive topical test, so 26% of what was
+stored was off-domain (cryo-EM structures, Jakarta urbanism, Scottish drug
+policy). `domain.is_on_topic` now gates it, measured at 17 rejections of 66
+with no legitimate document among them. The 17 already in the archive are still
+there and should be either removed or excluded from export.
 
 ```bash
-venv\Scripts\python.exe -m ingest --limit 20      # broaden the corpus
-venv\Scripts\python.exe -m index_corpus --limit 50  # then re-index
+venv\Scripts\python.exe -m ingest --limit 20        # now topically gated
+venv\Scripts\python.exe -m analyse_corpus --limit 20  # claims, not just text
 ```
 
 Worth doing alongside it: raise `FULLTEXT_CHARS` from 2,000 on a few documents

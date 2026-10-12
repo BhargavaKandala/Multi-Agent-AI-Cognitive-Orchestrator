@@ -255,8 +255,53 @@ def main() -> int:
                       "allocations would be announced before December.")
     check("valid document is admitted", ingest._validate(ok_doc, report) is True)
 
-    paper = make_raw(TEST_URL_PREFIX + "5", "A paper",
-                     "[Abstract] " + "word " * 60, doc_type="paper")
+    # The topical gate. Ingestion had no positive relevance test at all, so a
+    # quarter of the stored corpus was off-domain.
+    off = make_raw(TEST_URL_PREFIX + "9",
+                   "Cryo-EM reveals the quaternary architecture of a toxin",
+                   "We report the structure of a bacterial toxin complex "
+                   "resolved by single-particle cryo-electron microscopy. "
+                   "Density maps were refined to 2.8 angstrom resolution and "
+                   "the resulting model explains substrate binding.")
+    before = report.rejected_off_domain
+    check("off-domain document is rejected",
+          not ingest._validate(off, report)
+          and report.rejected_off_domain == before + 1)
+    check("off-domain rejections reach the totals",
+          report.as_dict()["rejected_total"] >= before + 1)
+
+    # Scheme names that never say the word "education" are the hard case: these
+    # are exactly the documents most worth keeping.
+    for title in ("Samagra Shiksha allocation cleared for the next year",
+                  "PM POSHAN coverage expands to more districts",
+                  "Navodaya Vidyalaya results declared"):
+        # Body deliberately never says "education": the title term is the only
+        # thing that can admit these, which is the case the term list exists
+        # for. Long enough to clear MIN_CONTENT_CHARS.
+        scheme = make_raw(TEST_URL_PREFIX + "a", title,
+                          "The scheme was reviewed by officials this week and "
+                          "the allocation was confirmed for all districts in "
+                          "the state before the end of the financial year. "
+                          "Officials said the revised outlay would be shared "
+                          "with the states once the accounts are closed, and "
+                          "that disbursement would follow the usual quarterly "
+                          "pattern across the remaining districts.")
+        check(f"kept: {title[:34]}", ingest._validate(scheme, report) is True)
+
+    # The gate must be disableable, so a bad term list cannot silently empty
+    # the corpus.
+    saved = ingest.REQUIRE_ON_TOPIC
+    try:
+        ingest.REQUIRE_ON_TOPIC = False
+        check("gate can be switched off", ingest._validate(off, report) is True)
+    finally:
+        ingest.REQUIRE_ON_TOPIC = saved
+
+    # On-domain on purpose: this case isolates the doc_type prose bypass, so it
+    # must not also be tripping the topical gate.
+    paper = make_raw(TEST_URL_PREFIX + "5", "A paper on school enrolment",
+                     "[Abstract] " + "enrolment literacy curriculum " * 20,
+                     doc_type="paper")
     check("paper abstracts bypass the prose test (composed text)",
           ingest._validate(paper, report) is True)
 

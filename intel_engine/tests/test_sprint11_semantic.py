@@ -154,10 +154,40 @@ def main() -> int:
     check("the report explains the numeric rule",
           "corroborate each other" in d["note"],
           "the reader should not have to read the source to learn this")
-    check("the module states the floor is uncalibrated",
-          "NOT YET A MEASURED ONE" in
-          Path(semantic.__file__).read_text(encoding="utf-8"),
-          "presenting an unmeasured threshold as measured would be a false claim")
+    # This assertion replaces an earlier one that required the file to say the
+    # floor was UNCALIBRATED. It has since been calibrated, and the result was
+    # negative, so the honest claim changed. The guard stays — only what it
+    # guards moved — because the risk is the same either way: a threshold whose
+    # standing is quietly upgraded stops being questioned.
+    src = Path(semantic.__file__).read_text(encoding="utf-8")
+    check("the module records the calibration result",
+          "THE RESULT IS NEGATIVE" in src,
+          "the sweep found every admitted pair was a false positive; that "
+          "cannot be left out of the file that sets the threshold")
+    check("the module records WHY no threshold works",
+          "INVERTED" in src and "non-separation" in src,
+          "a false positive outscored a true agreement, so this is not a "
+          "tuning problem and must not be read as one")
+    check("the default floor admits nothing",
+          semantic.SIMILARITY_FLOOR >= 0.95,
+          "while the classes are non-separable the shipped default must not "
+          "assert corroboration it cannot support")
+
+    # The real protection is structural, not documentary: a false positive here
+    # is harmless only because nothing downstream reads this module.
+    engine = Path(semantic.__file__).parent.parent
+    consumers = []
+    for py in engine.rglob("*.py"):
+        if "venv" in py.parts or "tests" in py.parts:
+            continue
+        if py.name in ("semantic.py", "corroborate_semantic.py", "__init__.py"):
+            continue
+        text = py.read_text(encoding="utf-8", errors="ignore")
+        if "semantic_compare" in text and py.name != "api.py":
+            consumers.append(py.name)
+    check("nothing but the endpoint consumes semantic corroboration",
+          not consumers,
+          f"would let unseparated matches reach scoring or grading: {consumers}")
 
     return summary()
 

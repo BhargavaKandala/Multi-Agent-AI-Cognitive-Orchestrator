@@ -33,6 +33,52 @@ EXCLUDE_TERMS = [
     "horoscope", "cricket score", "box office", "recipe",
 ]
 
+# POSITIVE topical vocabulary. `EXCLUDE_TERMS` is a junk filter; this is the
+# actual "is this about the domain?" test, and ingestion had none at all.
+#
+# Measured consequence of having none: a cryo-EM structural biology paper, a
+# mangrove ecology study and a Scottish drugs report were all sitting in an
+# education-policy corpus, pulled in by the connectors and stored unexamined.
+# `/api/run` has a relevance gate; `ingest.py` stored whatever came back.
+#
+# DELIBERATELY GENEROUS. Rejecting a real document loses evidence permanently,
+# while admitting a stray one merely dilutes — so the list covers scheme names
+# and institutions that never say the word "education": a PM POSHAN circular is
+# a school-meals document, and "Samagra Shiksha" is the flagship school
+# programme. A naive keyword test on "education" would throw both away, which
+# is exactly the over-rejection this list is shaped to avoid.
+DOMAIN_TERMS = [
+    # the obvious
+    "education", "educational", "school", "schooling", "university",
+    "universities", "college", "student", "teacher", "teaching", "curriculum",
+    "syllabus", "pedagogy", "literacy", "enrolment", "enrollment", "academic",
+    "exam", "examination", "admission", "scholarship", "classroom",
+    "learning outcome", "dropout", "institution",
+    # policy and governance
+    "nep", "national education policy", "right to education", "rte",
+    "education ministry", "ministry of education", "higher education",
+    "school education", "skill development", "vocational training",
+    # Indian bodies and schemes that may never say "education"
+    "ugc", "aicte", "ncert", "cbse", "ncte", "naac", "nirf", "aishe",
+    "samagra shiksha", "shiksha", "poshan", "midday meal", "mid-day meal",
+    "pm shri", "sarva shiksha", "navodaya", "kendriya vidyalaya", "vidyalaya",
+    "iit", "iim", "nit", "cuet", "neet", "upsc",
+    "anganwadi", "ecce", "early childhood",
+]
+
+
+def is_on_topic(text: str) -> bool:
+    """Does this text mention the domain at all? Deterministic, no model.
+
+    Returns True on an empty list, so emptying `DOMAIN_TERMS` disables the
+    filter rather than silently rejecting the entire corpus — a filter that can
+    reject everything when misconfigured is a dangerous default.
+    """
+    if not DOMAIN_TERMS:
+        return True
+    low = (text or "").lower()
+    return any(term in low for term in DOMAIN_TERMS)
+
 
 @dataclass(frozen=True)
 class FeedSpec:

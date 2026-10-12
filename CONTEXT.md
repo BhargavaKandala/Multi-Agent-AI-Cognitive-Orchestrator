@@ -77,6 +77,50 @@ Future work attaches at these seams and nowhere else.
 ## 7. Change Log
 Every structural edit is recorded here. Newest first.
 
+### 2026-10-12 · A topical gate on ingestion, and a negative calibration
+
+**Ingestion had no positive relevance test, and a quarter of the corpus was
+off-domain.** `is_excluded` is a junk filter, not a topic filter, so the
+connectors' output was stored as-is: a cryo-EM toxin structure, Jakarta housing
+policy, Scotland's drug deaths, GPT-6 rumours. `/api/run` has a relevance gate;
+this path never did. `domain.is_on_topic` now gates `_validate`, built around
+~60 terms including scheme names that never contain the word "education"
+("samagra shiksha", "poshan", "pm shri", "navodaya") — those are exactly the
+documents most worth keeping.
+
+Measured against the live corpus *before* enabling: of 66 usable documents it
+would reject **17 (26%)**, every one genuinely off-domain, no legitimate
+document among them. The check sits last in `_validate`, after the cheaper
+structural tests, so a short junk document is counted as short rather than
+mis-attributed to off-domain — a distinction that showed up immediately in
+testing. `INGEST_REQUIRE_ON_TOPIC=0` disables it, and `is_on_topic` returns
+True on an empty term list, so a misconfiguration disables the filter instead
+of silently emptying the corpus.
+
+**The semantic corroboration floor was calibrated, and the answer is that the
+method does not work.** Swept over 312 embedded claims: every pair admitted at
+every usable floor was a false positive, all of them same-subject /
+different-assertion. The cause is confirmed — the shared subject phrase
+dominates the vector, and stripping it drops similarity 0.14–0.29 — but the
+obvious fix was tried and **rejected**, because it separates nothing: false
+positive 0.769 versus true agreement 0.800. Whole-statement the ordering is
+**inverted**, a false positive at 0.942 beating a true agreement at 0.937. That
+is non-separation, not miscalibration, so the default floor moved to 0.95 where
+it admits nothing and the module is retained for inspection only. The guard
+that matters is structural and now test-asserted: nothing downstream reads it.
+
+**A second year-versus-quantity bug, found by that sweep.** `numbers_agree`
+applied relative tolerance to all figures, so UGC Regulations **2012** and
+**2026** "agreed" — 0.69% apart, inside a 2% tolerance, and different
+instruments entirely. Years are identifiers and now require exact match. This
+is the same conflation that produced `10 vs 2020` in contradiction detection,
+in a second place.
+
+**Corpus.** 41 documents analysed (192/192 proposals accepted), taking claims to
+**312** and entities to 144; all 312 claims embedded. Geography reached 135 of
+155 locations with coordinates, 15 state-level and 96 city-level. Tests: **723
+checks across 10 suites**, all passing.
+
 ### 2026-10-02 (later) · State extraction, semantic corroboration, the map
 
 **The map unblocked: `mappable` false -> true, 1 marker -> 11.** The cause was

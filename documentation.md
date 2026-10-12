@@ -372,6 +372,8 @@ and produced believable output while being wrong.
 
 | What was wrong | Why it mattered |
 |---|---|
+| Ingestion stored anything the connectors returned | There was a relevance check on the live-research path but none on the collection path, so a quarter of the archive was off-topic — a cryo-electron-microscopy paper, Jakarta housing policy, Scotland's drug deaths. Every one of them was then analysed into "claims" and would have been exported as training data. |
+| Two years treated as near-equal numbers | "UGC Regulations, 2012" and "UGC Regulations, 2026" were reported as agreeing with each other, because the difference is 0.69% and the tolerance was 2%. They are different regulations. A year is a label, not a measurement, and comparing it proportionally is meaningless. |
 | Aggregator JavaScript accepted as article text | A news link resolved to a page of script, and ~580KB of minified code was longer than the real snippet, so it won. The system reasoned over the wrong input and never errored. |
 | The text validator only understood Latin script | Hindi and Gujarati vowel marks are not counted as letters by the simple test, so every Indian-language government source was silently rejected. |
 | Routing acted as a veto | Three genuinely relevant articles were deprioritised and the run analysed **nothing**. Routing now sets priority, not permission. |
@@ -439,23 +441,47 @@ dataset does not have yet.
 
 ## 7. Where things stand
 
-**Data** (measured 2026-10-02, with the system running): 42 documents · 23
-structured claims · 12 organisations · 8 connections between them · 54
-searchable chunks · 5 graded runs · 1 versioned dataset export.
+**Data** (measured 2026-10-12, with the system running): 66 documents, 60 of
+them analysed · **312 structured claims** · 144 organisations and people · 135
+of 155 places located on a map · 312 claims embedded for comparison · graded
+runs and a versioned dataset export.
 
-**Tests:** 506 checks across nine suites — 31, 67, 77, 66, 52, 45, 46, 57, 65 —
-all passing.
+For scale, three weeks ago that line read "42 documents · 23 claims". The
+collection stopped being the limiting factor, which is what made the next set
+of problems visible.
+
+**Tests:** **723 checks across ten suites** — 31, 73, 81, 66, 52, 45, 46, 221,
+65, 43 — all passing.
 **No test calls an AI model.** Anything a model would decide is substituted with
 a fixed value, so a suite never changes its verdict based on what a model
 happened to say that day.
 
 **Honest weaknesses**, recorded because a demo invites the opposite:
 
-- **The collection is too small to confirm anything.** All 15 distinct claims
-  have exactly one source. The corroboration machinery works and is tested; it
-  has simply never had two sources describing the same fact.
-- **Contradiction detection has never triggered on real data**, for the same
-  reason.
+- **Cross-checking still does not work, and the reason is no longer "too
+  little data".** That was the stated explanation for weeks and it was wrong.
+  With 312 claims the machinery still reports almost nothing, because it
+  compares claims by matching their *wording*: two sources saying the same
+  thing in their own words never match.
+
+  The obvious fix — compare meaning instead, using the embedding model — was
+  built, and then measured, and it does not work either. Every pair it accepted
+  was wrong in the same way: same subject, different statement. "NEP 2020
+  emphasises foundational literacy" and "NEP 2020 is a policy that claims to
+  bring about changes" scored 0.94 out of 1. The model is measuring *what the
+  sentence is about*, not *what it says about it*.
+
+  The decisive number: a wrong match scored 0.942 while a genuinely matching
+  pair scored 0.937. **The wrong answer ranked above the right one**, so there
+  is no cut-off that keeps the good ones and drops the bad ones. It is kept as
+  an inspection tool with the threshold set where it accepts nothing, and it is
+  deliberately wired to nothing else, so it cannot affect any score.
+
+  This is written up at length because it is the most useful result of the week:
+  it is a feature that was built, tested, measured and then *not shipped as
+  working*, which is the opposite of what a demo rewards.
+- **Contradiction detection now fires** (it was broken by construction and was
+  fixed), but it has not been checked against human judgement either.
 - **Confidence scores rank; they are not probabilities.** They should not be
   presented as percentages.
 - **The decision layer's saving is unproven in practice.** On real runs it
@@ -502,6 +528,20 @@ venv\Scripts\python.exe -m index_corpus --limit 50    # make them searchable
 ---
 
 ## 9. What comes next
+
+**One thing matters more than the rest: a frozen set of test questions.**
+
+Ten to twenty questions with answers that people agree on, written down once and
+never edited. Everything now waiting is waiting on this, and the week just gone
+is the argument for it: two separate features — meaning-based cross-checking and
+the fine-tuning harness — were finished and then could not be judged, because
+there is nothing to compare against. Without that set, "this change improved
+things" is an opinion. With it, it is a number.
+
+Nothing stops it being built. It needs no code and no model. It needs someone to
+read and decide, which is exactly why it keeps being postponed.
+
+
 
 All ten sprints have code, so what remains is not more building. **Every
 outstanding item is blocked on the same thing: the archive is too small.**

@@ -1013,9 +1013,23 @@ def semantic_corroboration(floor: float | None = None, limit: int = 2000):
     * both statements, both sources and the score are always returned, so the
       judgement can be overruled
 
-    **The floor is not yet calibrated against human judgement**, so treat every
-    match as a candidate for review. `python -m corroborate_semantic --sweep`
-    prints what each threshold admits so the calibration can be done.
+    **CALIBRATED, AND THE RESULT IS NEGATIVE — THIS IS AN INSPECTION TOOL, NOT
+    A SIGNAL.** Swept over 312 embedded claims: every pair admitted at every
+    usable floor was a false positive, all of the same shape — same subject,
+    different assertion. "NEP 2020 gives importance to foundational literacy"
+    and "NEP 2020 is a policy that claims to bring about changes" scored 0.942.
+
+    The cause is the shared subject phrase dominating the vector, confirmed by
+    measurement: stripping it drops similarity 0.14–0.29. That fix was tried and
+    rejected, because it does not separate the classes either (false positive
+    0.769, true agreement 0.800). Whole-statement, the ordering is **inverted** —
+    a false positive at 0.942 beat a true agreement at 0.937. No threshold can
+    work on a non-separating signal.
+
+    So the default floor admits nothing, `calibrated` is returned `false`, and
+    `/api/intelligence/corroboration` stays authoritative. Lower `floor`
+    deliberately to inspect pairs; treat each as a candidate for human review.
+    Nothing downstream reads this endpoint, by design.
 
     `409` when no claim has been embedded yet, with the command to fix it.
     """
@@ -1032,6 +1046,20 @@ def semantic_corroboration(floor: float | None = None, limit: int = 2000):
     out["claim_embedding_stats"] = stats
     out["calibrated"] = False
     out["authoritative_path"] = "/api/intelligence/corroboration"
+    # A bare `calibrated: false` reads as "not done yet". It was done, and it
+    # failed — a consumer deciding whether to trust these matches needs that,
+    # not an absence.
+    out["calibration"] = {
+        "status": "measured_negative",
+        "claims_swept": 312,
+        "true_positives_found": 0,
+        "finding": ("Every pair admitted at every usable floor was a false "
+                    "positive: same subject, different assertion. A false "
+                    "positive (0.942) outscored a true agreement (0.937), so "
+                    "the classes are non-separable and no threshold fixes it."),
+        "consequence": ("Default floor admits nothing. Use this to inspect "
+                        "pairs, never as evidence that two sources agree."),
+    }
     return out
 
 

@@ -20,6 +20,7 @@ CLI:
 from __future__ import annotations
 
 import argparse
+import os
 import sys
 from dataclasses import dataclass, field
 from datetime import date, timedelta
@@ -43,6 +44,7 @@ class SweepReport:
     rejected_short: int = 0
     rejected_not_prose: int = 0
     rejected_excluded: int = 0
+    rejected_off_domain: int = 0
     rejected_duplicate_content: int = 0
     rejected_no_url: int = 0
     per_connector: dict = field(default_factory=dict)
@@ -52,6 +54,7 @@ class SweepReport:
         d = {k: v for k, v in self.__dict__.items()}
         d["rejected_total"] = (self.rejected_short + self.rejected_not_prose
                                + self.rejected_excluded
+                               + self.rejected_off_domain
                                + self.rejected_duplicate_content
                                + self.rejected_no_url)
         return d
@@ -69,6 +72,13 @@ def register_sources() -> dict[str, int]:
     return ids
 
 
+# Whether to require a positive topical match. On by default: a corpus diluted
+# 26% with off-domain material degrades retrieval, produces off-domain claims
+# and poisons the training export. Set INGEST_REQUIRE_ON_TOPIC=0 to collect
+# broadly and filter later.
+REQUIRE_ON_TOPIC = os.getenv("INGEST_REQUIRE_ON_TOPIC", "1") != "0"
+
+
 def _validate(raw: RawDocument, report: SweepReport) -> bool:
     """Deterministic admission control. Returns False to drop the document."""
     if not raw.url or not raw.title:
@@ -84,6 +94,24 @@ def _validate(raw: RawDocument, report: SweepReport) -> bool:
     # rather than article prose, so the prose test does not apply to them.
     if raw.doc_type not in ("dataset", "paper") and not looks_like_prose(raw.content):
         report.rejected_not_prose += 1
+        return False
+    # POSITIVE topical check. `is_excluded` above is a junk filter; this is the
+    # actual "is it about the domain?" test, and ingestion had none — so a
+    # cryo-EM paper, a mangrove ecology study and a Scottish drugs report were
+    # all stored in an education-policy corpus. `/api/run` has a relevance gate;
+    # this path stored whatever the connectors returned.
+    #
+    # Measured before enabling: of 66 usable documents already stored, this
+    # would have rejected 17 (26%), every one of them genuinely off-domain, with
+    # no legitimate document among them.
+    #
+    # Checks the title plus the opening of the body, not the whole text, so a
+    # single passing mention deep in an unrelated paper does not admit it.
+    # LAST deliberately: the checks above are cheaper and more specific, and a
+    # short junk document should be counted as short, not as off-domain.
+    if REQUIRE_ON_TOPIC and not domain.is_on_topic(
+            f"{raw.title} {(raw.content or '')[:600]}"):
+        report.rejected_off_domain += 1
         return False
     return True
 

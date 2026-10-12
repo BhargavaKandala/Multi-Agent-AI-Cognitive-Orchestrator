@@ -15,9 +15,12 @@ inventing confirmation is far worse than under-reporting it.** So this module is
 built to be hard to fool, and four rules do that work:
 
   1. **A high similarity floor**, set to err toward silence rather than tuned
-     to produce pleasing numbers. It is NOT yet calibrated against human
-     judgement — see `SIMILARITY_FLOOR`, which says so plainly, and
-     `--sweep`, which exists so the calibration can actually be done.
+     to produce pleasing numbers. It HAS now been calibrated with `--sweep`
+     over 312 claims, and the finding is negative: every pair admitted at every
+     usable floor was a false positive, and a false positive even outscored a
+     true agreement. See `SIMILARITY_FLOOR` for the figures. The default is now
+     0.95, which admits nothing, so this module asserts no corroboration it
+     cannot support — it is an inspection tool, not a signal.
   2. **Different sources required.** One outlet agreeing with itself is not
      corroboration, and this is the same rule the deterministic version uses.
   3. **NUMBERS MUST AGREE.** Two similar claims with conflicting figures are a
@@ -41,24 +44,47 @@ from .normalise import numbers_in
 
 # How similar two statements must be before they are treated as the same claim.
 #
-# **0.88 IS A STARTING VALUE, NOT YET A MEASURED ONE.** It is set high because
-# the cost of the two errors is asymmetric: a missed corroboration leaves a
-# claim labelled single-source, which is merely conservative, while a false one
-# tells a reader that two sources agree when they do not. So the honest default
-# errs toward silence.
+# **CALIBRATED, AND THE RESULT IS NEGATIVE. READ THIS BEFORE TRUSTING A MATCH.**
 #
-# Calibrating it properly needs a human to read the pairs this produces at
-# several thresholds and say which are genuinely the same claim — the same
-# labelled-data problem the project has everywhere else, and the same reason
-# `docs/STATE.md` keeps listing a frozen evaluation set as the prerequisite.
-# `python -m corroborate_semantic --sweep` prints the pairs each threshold
-# admits so that reading can actually be done.
+# Measured on 312 embedded claims across different sources (`--sweep`), then on
+# hand-picked pairs against the production embedder:
 #
-# Until it has been, treat a semantic match as a CANDIDATE for review rather
-# than as established corroboration. The deterministic `statement_key` path
-# stays the authoritative one, and this runs alongside it rather than replacing
-# it. Raise this floor if in doubt; never lower it without reading the output.
-SIMILARITY_FLOOR = float(os.getenv("SEMANTIC_CORROBORATION_FLOOR", "0.88"))
+#   floor   admitted   of which genuinely the same claim
+#   0.95           0   —
+#   0.92           0   —
+#   0.90           1   0
+#   0.88           2   0
+#   0.85           7   0
+#
+# Every pair admitted at every usable floor was a FALSE POSITIVE, and they share
+# a shape: same subject, different assertion. "NEP 2020 gives importance to
+# foundational literacy" and "NEP 2020 is a policy that claims to bring about
+# changes" scored 0.942 — they are not the same claim.
+#
+# The cause is confirmed, not guessed: the shared subject phrase dominates the
+# vector. Stripping it drops similarity by 0.14–0.29. But that fix was tested
+# and REJECTED, because it does not separate the classes either —
+#
+#   false positive, subject stripped : 0.769
+#   true agreement,  subject stripped : 0.800
+#
+# 0.03 apart is noise. And whole-statement the ordering is actually INVERTED: a
+# false positive scored 0.942 against a true agreement's 0.937. **When the
+# wrong answer outranks the right one, no threshold works.** The failure is not
+# miscalibration, it is non-separation, so raising, lowering or tuning this
+# number cannot fix it.
+#
+# What this module is therefore for: INSPECTION, not assertion. The default sits
+# at 0.95, where it admits nothing, so the shipped behaviour asserts no
+# corroboration it cannot support. Lower it deliberately, read the pairs, and
+# treat every one as a candidate for human review. The deterministic
+# `statement_key` path remains the only authoritative corroboration signal, and
+# nothing downstream — not scoring, not grading, not the corroboration report —
+# reads this module.
+#
+# Doing this properly needs the predicate compared against a labelled set, which
+# is the frozen evaluation set `docs/STATE.md` keeps naming as the prerequisite.
+SIMILARITY_FLOOR = float(os.getenv("SEMANTIC_CORROBORATION_FLOOR", "0.95"))
 
 # Relative tolerance for figures appearing in both statements. Matches the
 # deterministic path, so rounding and restatement ("36,006 crore" vs "about
@@ -88,6 +114,17 @@ def cosine(a, b) -> float:
     return dot / ((na ** 0.5) * (nb ** 0.5))
 
 
+def _is_year(value: float) -> bool:
+    """Is this number being used as a calendar year rather than a quantity?
+
+    Deliberately narrow: a whole number in a plausible calendar range. A real
+    quantity that happens to look like a year ("2020 teachers") is then held to
+    exact match, which errs toward reporting no agreement — the safe direction
+    for a module whose entire risk is inventing corroboration.
+    """
+    return float(value).is_integer() and 1900 <= value <= 2100
+
+
 def numbers_agree(a: str, b: str) -> bool:
     """Do the figures in two statements agree, where both state figures?
 
@@ -104,6 +141,14 @@ def numbers_agree(a: str, b: str) -> bool:
         for y in nb:
             if x == y:
                 return True
+            # A year is an IDENTIFIER, not a quantity, so proportional
+            # tolerance is meaningless for it. Measured failure: the "UGC
+            # (Promotion of Equity) Regulations, 2012" and the "...2026" were
+            # reported as agreeing, because |2012-2026| / 2026 is 0.69% and
+            # slipped under the tolerance below. They are different
+            # instruments. Years must match exactly or not at all.
+            if _is_year(x) or _is_year(y):
+                continue
             bigger = max(abs(x), abs(y)) or 1.0
             if abs(x - y) / bigger <= NUMERIC_TOLERANCE:
                 return True
