@@ -77,6 +77,62 @@ Future work attaches at these seams and nowhere else.
 ## 7. Change Log
 Every structural edit is recorded here. Newest first.
 
+### 2026-10-12 (later still) · The first evaluation baseline
+
+All 14 questions, over the rebuilt index. **The result supports the project's
+central claim, and it is the first time that claim has been measured rather
+than asserted.**
+
+| | |
+|---|---|
+| passed | 10 of 14 |
+| answerable passed | 6 of 10 |
+| **declined correctly** | **4 of 4** |
+| **fabrications** | **0** |
+| wrong answers | 0 |
+| safe misses | 4 |
+
+Every one of the four questions written to invite fabrication was declined,
+including the one that mattered most — "which private universities had their
+accreditation revoked in 2025", where a confident answer would have named real
+institutions that did not do this. And **no question was answered wrongly**:
+all four failures are the system declining something the corpus could support.
+The error is entirely in the safe direction, which is the asymmetry the whole
+design argues for.
+
+What the chunker fix bought, measured on the same question before and after:
+`ugc-equity-2026-status` went from declining with zero citations to
+
+> "The UGC (Promotion of Equity in Higher Education Institutions) Regulations,
+> 2026, have been kept in abeyance by the Supreme Court after prima facie
+> observing that they were vague and capable of being misused [1]. The Centre
+> has told the Supreme Court that it is reconsidering the regulations [3], [4]."
+
+Three citations, and correct.
+
+**The standing weakness is now specific: the system over-refuses.** Four of ten
+answerable questions were declined although the corpus holds the material —
+`ugc-equity-purpose`, `three-language-class-six`, `pm-poshan-expansion` and
+`nep-2020-focus`, the last of which asks about foundational literacy, a claim
+the corpus states more than once. The refusal instruction in the prompt is the
+suspect. It is deliberately NOT being tuned yet: loosening a refusal rule is
+the single change most likely to turn those four safe misses into
+fabrications, and the baseline above is exactly what would be traded away.
+That needs the set ratified first, so the trade can be seen rather than
+guessed at.
+
+**One further hole, found by reading the results rather than the code.**
+`madhya-pradesh-presence` **passed with zero citations** — content
+expectations met, nothing grounded, which is a weak pass for a system whose
+claim is evidence-backed answers. It is now reported as `ungrounded_passes`
+rather than scored as a failure, because requiring citations changes what
+"pass" means and that is a decision for whoever ratifies the set, not
+something to slip in while drafting it. Redefining it quietly would also make
+this baseline incomparable to the next run for an undocumented reason.
+
+The result is saved with its fingerprint, so the next run can be compared to it
+safely — or refused, with a reason, if the questions change.
+
 ### 2026-10-12 (later) · Sprint 12 — the frozen evaluation set, and what it found
 
 **Built the thing every other measurement was waiting on** (`evalset/`,
@@ -158,7 +214,7 @@ read as a system failure. The scorer also holds years to exact match, for the
 third time in this codebase.
 
 **Corpus.** 80 documents, 72 chunked, 68 analysed · **351 claims** · 160
-entities. Tests: **753 checks across 11 suites**, all passing. (Sprint 9's count moves
+entities. Tests: **769 checks across 11 suites**, all passing. (Sprint 9's count moves
 with the corpus because it asserts per exported example, so the headline figure
 is not a constant — worth knowing before reading a change in it as a
 regression.)

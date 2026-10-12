@@ -250,6 +250,31 @@ def main() -> int:
           "2012 and 2026 are 0.69% apart and are different instruments — the "
           "same conflation that made numbers_agree report them as agreeing")
 
+    print("\n=== 7b. A pass that cites nothing is surfaced ===")
+    # Measured on the first full run: `madhya-pradesh-presence` passed with
+    # zero citations. Content expectations met, nothing grounded — a weak pass
+    # for a system whose claim is evidence-backed answers.
+    ans_q = q("a", expect_entities=("Madhya Pradesh",))
+    grounded = score.score_answer(ans_q, "Schools in Madhya Pradesh improved.",
+                                  refused=False, citations=2)
+    ungrounded = score.score_answer(ans_q, "Schools in Madhya Pradesh improved.",
+                                    refused=False, citations=0)
+    unknown = score.score_answer(ans_q, "Schools in Madhya Pradesh improved.",
+                                 refused=False)
+    agg = score.aggregate([grounded, ungrounded, unknown],
+                          fully_ratified=False)
+    check("an uncited pass is counted", agg["ungrounded_passes"] == 1)
+    check("and named, so it can be looked at",
+          agg["ungrounded_pass_ids"] == ["a"])
+    check("it is still reported as a pass, not silently failed",
+          ungrounded.passed and agg["passed"] == 3,
+          "requiring citations changes what 'pass' MEANS, which is a decision "
+          "for ratification — not something to slip in while drafting")
+    check("an unknown citation count is not treated as zero",
+          unknown.citations is None,
+          "None means not reported; conflating it with 0 would invent a "
+          "grounding failure for any caller that does not track citations")
+
     print("\n=== 8b. An entity may be named more than one way ===")
     check("either alternative satisfies the expectation",
           score.satisfied("University Grants Commission|UGC",

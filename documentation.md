@@ -458,6 +458,26 @@ happened to say that day.
 
 **Honest weaknesses**, recorded because a demo invites the opposite:
 
+- **The system was measured against a fixed set of questions for the first
+  time, and it held up where it matters.** Fourteen questions, four of which it
+  was supposed to refuse because the collection cannot answer them. It refused
+  all four — including "which private universities had their accreditation
+  revoked in 2025", where a confident answer would have named real universities
+  that did no such thing. Ten of fourteen passed overall, and **nothing was
+  answered wrongly**: every failure was the system declining a question it
+  could in fact have answered.
+
+  That asymmetry is the entire argument for the design. Being too cautious
+  costs an answer; being confidently wrong costs the user's trust in every
+  other answer. This is the first time it has been a measurement rather than a
+  claim.
+
+  The flip side is now specific too: four of the ten answerable questions were
+  declined even though the material was there. The instruction telling the
+  model when to refuse is the likely cause, and it is deliberately being left
+  alone for now — loosening it is the one change most likely to turn those four
+  cautious misses into four fabrications, and there is no way to see that
+  trade-off until the question set has been agreed and signed off.
 - **Cleaning the collection made the training set too small to split.** A
   quarter of what had been collected was off-topic, and because those documents
   were long and claim-rich they passed every quality check — length and claim

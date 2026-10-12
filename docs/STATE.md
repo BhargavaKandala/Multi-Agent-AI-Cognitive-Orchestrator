@@ -492,7 +492,9 @@ Full setup, model creation and troubleshooting: `docs/DEVELOPMENT.md`.
 **RATIFY the frozen evaluation set.** It now exists in draft (`evalset/`,
 `data/evalset_v1.json`): 14 questions, 4 of them questions the system should
 decline, with a content fingerprint that makes "frozen" enforceable rather than
-promised. What it does not have is agreement. Every question is
+promised. It has been run end to end: **10 of 14 passed, 4 of 4 refusals
+declined correctly, 0 fabrications, 0 wrong answers** — every failure a safe
+miss. What it does not have is agreement. Every question is
 `ratified: false`, and the runner withholds the headline score while that is
 true, because scoring against an expectation nobody has agreed to measures
 agreement with whoever drafted it.

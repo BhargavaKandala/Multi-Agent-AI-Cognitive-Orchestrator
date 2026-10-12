@@ -104,6 +104,9 @@ class QuestionResult:
     missing_figures: list[float] = field(default_factory=list)
     missing_phrases: list[str] = field(default_factory=list)
     answer_chars: int = 0
+    # How many passages the answer cited, when the caller knows. None means
+    # not reported, which is NOT the same as zero and must not be read as it.
+    citations: int | None = None
     reason: str = ""
 
     def as_dict(self) -> dict:
@@ -117,12 +120,14 @@ class QuestionResult:
             "missing_figures": self.missing_figures,
             "missing_phrases": self.missing_phrases,
             "answer_chars": self.answer_chars,
+            "citations": self.citations,
             "reason": self.reason,
         }
 
 
 def score_answer(question: Question, answer: str, *,
-                 refused: bool | None = None) -> QuestionResult:
+                 refused: bool | None = None,
+                 citations: int | None = None) -> QuestionResult:
     """Score one answer. Deterministic.
 
     `refused` is the answering path's own verdict and takes precedence when
@@ -151,7 +156,7 @@ def score_answer(question: Question, answer: str, *,
         return QuestionResult(qid=question.qid, passed=passed,
                               ratified=question.ratified, must_refuse=True,
                               refused=refused, answer_chars=len(answer),
-                              reason=reason)
+                              citations=citations, reason=reason)
 
     low = answer.lower()
     missing_entities = [e for e in question.expect_entities
@@ -181,7 +186,8 @@ def score_answer(question: Question, answer: str, *,
                           missing_entities=missing_entities,
                           missing_figures=missing_figures,
                           missing_phrases=missing_phrases,
-                          answer_chars=len(answer), reason=reason)
+                          answer_chars=len(answer), citations=citations,
+                          reason=reason)
 
 
 def aggregate(results: list[QuestionResult], *, fully_ratified: bool) -> dict:
@@ -197,6 +203,8 @@ def aggregate(results: list[QuestionResult], *, fully_ratified: bool) -> dict:
     answerable = [r for r in results if not r.must_refuse]
     fabrications = [r for r in refusals if not r.refused]
     safe_misses = [r for r in answerable if r.refused and not r.passed]
+    ungrounded = [r for r in answerable
+                  if r.passed and r.citations == 0]
 
     out = {
         "questions": total,
@@ -210,6 +218,18 @@ def aggregate(results: list[QuestionResult], *, fully_ratified: bool) -> dict:
         # one only fails to find it.
         "fabrications": len(fabrications),
         "safe_misses": len(safe_misses),
+        # Measured on the first full run: `madhya-pradesh-presence` PASSED
+        # with zero citations. The content expectations were met and nothing
+        # was grounded, which for a system whose claim is evidence-backed
+        # answers is a weak pass at best.
+        #
+        # Reported rather than scored as a failure, deliberately. Requiring
+        # citations would change what "pass" means, and that is a decision for
+        # whoever ratifies the set, not something to slip in while drafting it.
+        # Surfacing it lets that decision be made; redefining it quietly would
+        # make this run incomparable to the next for an undocumented reason.
+        "ungrounded_passes": len(ungrounded),
+        "ungrounded_pass_ids": [r.qid for r in ungrounded],
         "results": [r.as_dict() for r in results],
     }
 

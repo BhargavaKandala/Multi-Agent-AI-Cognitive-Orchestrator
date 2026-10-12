@@ -114,7 +114,8 @@ def main(argv: list[str] | None = None) -> int:
             print(f"      HARNESS FAILURE, not scored: {type(exc).__name__}: "
                   f"{str(exc)[:120]}")
             continue
-        r = score.score_answer(q, answer, refused=meta["refused"])
+        r = score.score_answer(q, answer, refused=meta["refused"],
+                               citations=meta["citations"])
         results.append(r)
         meta_by_qid[q.qid] = meta
         mark = "pass" if r.passed else "FAIL"
@@ -145,6 +146,10 @@ def main(argv: list[str] | None = None) -> int:
           "   <- answered what it cannot know")
     print(f"  safe misses           : {agg['safe_misses']}"
           "   <- declined something answerable")
+    print(f"  ungrounded passes     : {agg['ungrounded_passes']}"
+          "   <- met expectations but cited nothing")
+    if agg["ungrounded_pass_ids"]:
+        print(f"      {agg['ungrounded_pass_ids']}")
     if agg["score"] is None:
         print(f"\n  score WITHHELD: {agg['score_withheld']}")
         if "provisional_pass_rate" in agg:
