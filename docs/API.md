@@ -122,6 +122,27 @@ independent — same source or identical text), `independently_corroborated`
 > content hash shared **across distinct documents**, and source names are always
 > returned so a reader can judge independence themselves.
 
+### `GET /api/intelligence/semantic-corroboration`
+`floor`, `limit`.
+
+Claims that **agree across sources despite different wording** — the comparison
+`statement_key` cannot make, and the reason the deterministic path reported zero
+matches over 120 claims.
+
+Runs **alongside** `/api/intelligence/corroboration`, never instead of it. Four
+guards stop it inventing confirmation:
+
+| Guard | Why |
+|---|---|
+| high similarity floor | errs toward silence; a false match is worse than a missed one |
+| different sources required | one outlet agreeing with itself is not corroboration |
+| **figures must agree** | two similar claims with clashing numbers are a CONTRADICTION, returned under `conflicts` — otherwise "rose to 36,006 crore" and "rose to 12,000 crore" would support each other |
+| evidence always returned | both statements, both sources, the score — so it can be overruled |
+
+`calibrated: false` is returned deliberately: the floor has not been checked
+against human judgement, so treat matches as candidates. `409` when no claim is
+embedded yet, with the command to fix it.
+
 ### `GET /api/intelligence/decisions`
 Provider, mechanism, thresholds, observed route counts, mean latency.
 

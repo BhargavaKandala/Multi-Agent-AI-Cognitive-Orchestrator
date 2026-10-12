@@ -52,7 +52,7 @@ stable v1.0.2 demo.
 | 5 | RAG integration | **done** |
 | 6 | Specialised multi-agent graph | **done** |
 | 7 | Verifier / evaluation loop | **done** |
-| 8 | Maps, statistics, source exploration | **partial — see below** |
+| 8 | Maps, statistics, source exploration | **done** (map now mappable) |
 | 9 | Dataset generation | **done** |
 | 10 | Fine-tuning experiment | **harness done; experiment blocked** |
 
@@ -237,15 +237,30 @@ lookup**, since a model asked for a latitude returns a plausible number, which i
 wrong and confident. All 12 stored locations now carry real PostGIS points,
 relabelled from `model` to `gazetteer`.
 
-**The map itself is NOT built, and that is the honest call.** Every one of those
-12 locations is `"India"` — no state, district or city anywhere in the data. A
-map would show exactly one marker. `/api/analytics/geography` returns
-`mappable: false` and says why, rather than rendering a near-empty map and
-letting the viewer guess. Two further constraints are recorded rather than
-discovered later: there are **no boundary polygons**, so a point map is
-supportable and a choropleth is not; and the extraction schema already supports
-state and city fields — **the model simply never fills them**, which is the
-actual bottleneck.
+**The map was NOT built at the time, because every one of those 12 locations was
+`"India"`** — no state, district or city anywhere in the data, so a map would
+have shown exactly one marker. `/api/analytics/geography` returned
+`mappable: false` and said why, rather than rendering a near-empty map.
+
+**That bottleneck is now fixed.** It was the extraction prompt, not the
+gazetteer: locations were mentioned in one unemphasised line, so the model
+filled `country: India` and stopped. The prompt now states that country alone is
+almost never right — every claim here is about India, so it carries no
+information — and gives three worked examples. Measured afterwards: **61
+locations carrying a state across 11 distinct states**, from zero. `mappable`
+went `false → true`, markers `1 → 11`, coordinate coverage 12 country-level rows
+→ 74 of 104.
+
+One constraint still stands and is recorded rather than left to be discovered:
+there are **no boundary polygons**, so a point or bubble map is supportable and a
+choropleth is not.
+
+Still imperfect, and visible rather than hidden: the model also writes
+non-places into place fields ("NIRF Top Hundred", "North-Eastern region of
+India"), which fall back to the country centroid. Of 19 distinct stored place
+names, 5 resolve within India, 8 are genuinely foreign — the corpus now holds
+comparative international papers — and the rest are extraction noise. The
+gazetteer refusing to place Japan or Finland is the design working.
 
 **What the analytics surfaced immediately:**
 
@@ -353,14 +368,23 @@ to touch this needs to know where the thin ice is.
   near-identical wording, so two sources stating the same fact in their own
   words never group and never corroborate.
 
-  Deliberately left as-is, because the failure direction is the safe one.
-  Grouping on shared entities instead — the fix applied to contradiction
-  detection — would assert that two sources confirm each other when they may be
-  saying different things about the same body. Inventing confirmation is far
-  worse here than under-reporting it. A real fix needs **semantic claim
-  matching**, which the embedding model could support and `statement_key`
-  cannot. Until then read `independently_corroborated` as "near-verbatim
-  agreement only", not as "nothing agrees".
+  The deterministic path is deliberately unchanged, because its failure
+  direction is the safe one: grouping on shared entities would assert that two
+  sources confirm each other when they may be saying different things, and
+  inventing confirmation is far worse here than under-reporting it.
+
+  **A semantic path now runs alongside it** (`intelligence/semantic.py`,
+  `GET /api/intelligence/semantic-corroboration`, migration `0009`). It compares
+  claim MEANING via the embedding model, behind four guards: a high floor,
+  different sources required, **figures must agree** — two semantically
+  identical claims with clashing numbers are a contradiction, not support — and
+  both statements always returned so the judgement can be overruled.
+
+  **Its floor is NOT calibrated against human judgement.** 0.88 errs toward
+  silence; `python -m corroborate_semantic --sweep` prints what each threshold
+  admits so the calibration can be done by reading. Until it is, semantic
+  matches are CANDIDATES and `/api/intelligence/corroboration` remains
+  authoritative.
 * **Contradiction detection was broken by construction; now fixed.** It grouped
   candidates by `statement_key` and compared only within a group — but a
   contradiction is by definition two claims whose statements *differ*, so they

@@ -77,6 +77,42 @@ Future work attaches at these seams and nowhere else.
 ## 7. Change Log
 Every structural edit is recorded here. Newest first.
 
+### 2026-10-02 (later) · State extraction, semantic corroboration, the map
+
+**The map unblocked: `mappable` false -> true, 1 marker -> 11.** The cause was
+never the gazetteer. The extraction prompt mentioned locations in a single
+unemphasised line, so the model filled `country: India` and stopped — the
+obvious answer. The instruction now says country alone is almost never right
+(every claim here is about India, so it carries no information) and gives three
+worked examples. 61 locations now carry a state across 11 states, from zero;
+coordinate coverage 12 country-level rows -> 74 of 104.
+
+The gazetteer **correctly refused to guess** on Japan, Finland, Nepal, Beijing,
+Rabat and Jakarta, which turned out to be real data — the corpus now contains
+comparative international policy papers. That same output exposed two genuine
+gaps, both fixed: `_fold` did not treat hyphens as separators so "J-K" could
+never match (the same class of bug as the "j&k" alias that could never fire),
+and "IN", India's ISO code, had no entry.
+
+**Semantic corroboration built** (`intelligence/semantic.py`, migration `0009`).
+`statement_key` needs near-identical wording and produced zero matches over 120
+claims. The obvious fix is dangerous, so this sits behind four guards, the
+critical one being that **figures must agree** — without it, "funding rose to
+36,006 crore" and "funding rose to 12,000 crore" would corroborate each other.
+Claim vectors are stored because corroboration is computed on read and embedding
+240 statements per request is not an option.
+
+**Two corrections to my own work in the same session.** The `SIMILARITY_FLOOR`
+comment originally presented its thresholds as "measured on this corpus" — they
+were written before anything was run. It now states plainly that 0.88 is
+uncalibrated, and `--sweep` exists so the calibration can be done; a test
+asserts the file still says so, because quietly upgrading a guess to a
+measurement is how a threshold becomes unquestioned. Separately,
+`SemanticReport.as_dict()` reported the module default rather than the floor
+actually applied, so a comparison at 0.85 claimed 0.88 — caught by its own test.
+
+Corpus grew 120 -> 240+ claims via `analyse_corpus.py`.
+
 ### v2 Sprint 10 — 2026-10-02 · The fine-tuning harness (experiment blocked)
 
 `finetune/` — metric, preflight, baseline, compare, config, CLI. Nothing imports

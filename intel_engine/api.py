@@ -992,6 +992,49 @@ def intelligence_corroboration(limit: int = 40):
     }
 
 
+@app.get("/api/intelligence/semantic-corroboration", tags=["intelligence"])
+def semantic_corroboration(floor: float | None = None, limit: int = 2000):
+    """Claims that AGREE across sources despite being worded differently.
+
+    The deterministic path (`/api/intelligence/corroboration`) groups by
+    `statement_key`, which needs near-identical wording — 120 claims across 25
+    documents produced zero matches there. This compares claim MEANING using the
+    embedding model, which is the comparison a normalised key cannot make.
+
+    **It runs alongside the deterministic path, not instead of it.** Four guards
+    keep it from inventing confirmation, which would be far worse here than
+    missing some:
+
+    * a high similarity floor, set to err toward silence
+    * different sources required — one outlet agreeing with itself is nothing
+    * **figures must agree.** Two semantically identical claims with clashing
+      numbers are a CONTRADICTION and are returned under `conflicts`, never as
+      support
+    * both statements, both sources and the score are always returned, so the
+      judgement can be overruled
+
+    **The floor is not yet calibrated against human judgement**, so treat every
+    match as a candidate for review. `python -m corroborate_semantic --sweep`
+    prints what each threshold admits so the calibration can be done.
+
+    `409` when no claim has been embedded yet, with the command to fix it.
+    """
+    _require_db()
+    stats = store.claim_embedding_stats()
+    if not stats["embedded"]:
+        raise HTTPException(
+            status_code=409,
+            detail=("No claim has been embedded yet, so there is nothing to "
+                    "compare. Run `python -m corroborate_semantic --embed`."))
+    rows = store.findings_with_embeddings(
+        embedding_model=retrieval.expected_model(), limit=limit)
+    out = intelligence.semantic_compare(rows, floor=floor).as_dict()
+    out["claim_embedding_stats"] = stats
+    out["calibrated"] = False
+    out["authoritative_path"] = "/api/intelligence/corroboration"
+    return out
+
+
 @app.get("/api/intelligence/decisions", tags=["intelligence"])
 def intelligence_decisions():
     """Routing policy and observed routing behaviour."""
