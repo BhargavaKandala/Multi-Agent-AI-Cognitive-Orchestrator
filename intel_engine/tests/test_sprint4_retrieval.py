@@ -74,6 +74,37 @@ def main() -> int:
           changed[-1].uid(1) != a[-1].uid(1),
           "a stale uid would silently keep a vector that no longer matches")
 
+    print("\n=== 1b. Chunks never begin mid-word ===")
+    # Documents with no sentence punctuation — scraped pages, run-together
+    # prose — fall through to the over-long branch, which used to hard-slice at
+    # a character offset. That produced chunks beginning "tion of questions to
+    # be determined", which still match on keywords and so RANK TOP, handing
+    # the model text that reads as garbled. Measured: /api/ask was given six
+    # passages about the UGC equity regulations and answered NOT_IN_CORPUS.
+    runon = ("the university grants commission promotion of equity "
+             "regulations were stayed by the court and the centre is "
+             "reconsidering the matter ") * 40
+    pieces = retrieval.chunk_text(runon)
+    check("a run-on document still chunks", len(pieces) > 1)
+    midword = []
+    for c in pieces:
+        at = runon.find(c.text)
+        if at > 0 and runon[at - 1] not in " \n\t":
+            midword.append(c.text[:40])
+    check("no chunk starts mid-word", not midword,
+          f"fragments rank top and read as garbled: {midword[:2]}")
+
+    # The guard must not be able to stall or empty a chunk on input with no
+    # spaces at all — a long URL, a base64 blob.
+    nospace = "x" * 5000
+    blobs = retrieval.chunk_text(nospace)
+    check("input with no spaces still produces chunks", len(blobs) > 0)
+    check("and every chunk has content", all(c.text for c in blobs),
+          "a boundary search that found nothing must not collapse a chunk")
+    check("and it terminates rather than looping",
+          sum(len(c.text) for c in blobs) < len(nospace) * 4,
+          "overlap should bound total output, not multiply it")
+
     print("\n=== 2. Chunk boundaries and sizing ===")
     check("no chunk exceeds twice the target",
           all(len(c.text) <= retrieval.TARGET_CHARS * 2 for c in a),

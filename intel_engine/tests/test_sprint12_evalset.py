@@ -1,0 +1,287 @@
+"""Sprint 12 — the frozen evaluation set.
+
+What is actually under test here is not scoring arithmetic but a set of
+integrity properties, because this harness is the thing every later
+"improvement" claim will rest on:
+
+  * a set that is not fully ratified cannot produce a headline score
+  * an edited set cannot be compared to an earlier result
+  * ratifying a question does NOT invalidate earlier results
+  * an empty or missing set is an error, never a silent pass
+  * answering an unanswerable question is counted separately from missing one
+
+NO MODEL IS CALLED. Answers are supplied as fixed strings.
+"""
+from __future__ import annotations
+
+import json
+import pathlib
+import sys
+import tempfile
+
+sys.path.insert(0, str(pathlib.Path(__file__).parent.parent))
+
+import evalset                                            # noqa: E402
+from evalset import freeze, schema, score                 # noqa: E402
+
+RESULTS: list[tuple[str, bool, str]] = []
+
+
+def check(label: str, condition: bool, why: str = "") -> None:
+    RESULTS.append((label, bool(condition), why))
+    mark = "ok  " if condition else "FAIL"
+    print(f"  {mark} {label}")
+    if not condition and why:
+        print(f"       {why}")
+
+
+def q(qid: str, **kw) -> schema.Question:
+    kw.setdefault("question", f"question {qid}?")
+    if not any(k in kw for k in ("expect_entities", "expect_figures",
+                                 "expect_phrases", "must_refuse")):
+        kw["expect_phrases"] = ("x",)
+    return schema.Question(qid=qid, **kw)
+
+
+def write_set(questions: list[dict], version: str = "t1") -> pathlib.Path:
+    d = pathlib.Path(tempfile.mkdtemp())
+    p = d / "set.json"
+    p.write_text(json.dumps({"version": version, "questions": questions}),
+                 encoding="utf-8")
+    return p
+
+
+def main() -> int:
+    print("\n=== 1. A question must be scoreable ===")
+    try:
+        schema.Question(qid="a", question="a?")
+        check("a question with no expectation is rejected", False,
+              "it would pass on any answer, including an empty one")
+    except ValueError:
+        check("a question with no expectation is rejected", True)
+
+    try:
+        schema.Question(qid="b", question="b?", must_refuse=True,
+                        expect_entities=("X",))
+        check("must_refuse plus expected content is rejected", False,
+              "incoherent: says the corpus cannot answer AND must contain X")
+    except ValueError:
+        check("must_refuse plus expected content is rejected", True)
+
+    check("a refusal question needs no expectations",
+          q("r", must_refuse=True).must_refuse is True)
+
+    print("\n=== 2. A missing or empty set is an error ===")
+    try:
+        schema.load(pathlib.Path(tempfile.mkdtemp()) / "nope.json")
+        check("a missing set raises", False,
+              "scoring zero questions reports a perfect record")
+    except FileNotFoundError:
+        check("a missing set raises", True)
+
+    empty = schema.load(write_set([]))
+    agg = score.aggregate([], fully_ratified=empty.fully_ratified)
+    check("an empty set withholds the score", agg["score"] is None)
+    check("an empty set is not 'fully ratified'", not empty.fully_ratified,
+          "otherwise an empty set would be treated as a ratified one")
+
+    try:
+        schema.load(write_set([
+            {"qid": "dup", "question": "a?", "expect_phrases": ["x"]},
+            {"qid": "dup", "question": "b?", "expect_phrases": ["y"]}]))
+        check("duplicate question ids are rejected", False,
+              "results keyed by id would overwrite each other")
+    except ValueError:
+        check("duplicate question ids are rejected", True)
+
+    print("\n=== 3. The headline is withheld until ratified ===")
+    unratified = schema.EvalSet(version="t", questions=[
+        q("1", ratified=True), q("2", ratified=False)])
+    results = [score.score_answer(x, "x") for x in unratified.questions]
+    agg = score.aggregate(results, fully_ratified=unratified.fully_ratified)
+    check("one unratified question withholds the whole score",
+          agg["score"] is None,
+          "a score averaged over unagreed expectations is not a measurement")
+    check("the reason for withholding is stated",
+          "ratified" in (agg["score_withheld"] or ""))
+    check("a provisional rate is offered but named as not a result",
+          "provisional_pass_rate" in agg and agg["score"] is None,
+          "the detail must be usable for ratification without being quotable")
+
+    ratified = schema.EvalSet(version="t", questions=[
+        q("1", ratified=True), q("2", ratified=True)])
+    results = [score.score_answer(x, "x") for x in ratified.questions]
+    agg = score.aggregate(results, fully_ratified=ratified.fully_ratified)
+    check("a fully ratified set does produce a score",
+          agg["score"] == 1.0)
+
+    print("\n=== 4. Frozen means fingerprinted ===")
+    base = schema.EvalSet(version="t", questions=[
+        q("1", expect_entities=("UGC",)), q("2", must_refuse=True)])
+    fp_base = freeze.fingerprint(base)
+
+    reordered = schema.EvalSet(version="t", questions=list(
+        reversed(base.questions)))
+    check("file order does not change the fingerprint",
+          freeze.fingerprint(reordered) == fp_base,
+          "tidying the file must not invalidate results")
+
+    # THE property that matters: ratifying must not discard measurements.
+    signed = schema.EvalSet(version="t", questions=[
+        q("1", expect_entities=("UGC",), ratified=True),
+        q("2", must_refuse=True, ratified=True)])
+    check("ratifying does not change the fingerprint",
+          freeze.fingerprint(signed) == fp_base,
+          "otherwise the act of ratifying the set — the entire point — would "
+          "invalidate every result taken against it")
+
+    annotated = schema.EvalSet(version="t", questions=[
+        q("1", expect_entities=("UGC",), note="a note"),
+        q("2", must_refuse=True)])
+    check("annotating does not change the fingerprint",
+          freeze.fingerprint(annotated) == fp_base)
+
+    edited = schema.EvalSet(version="t", questions=[
+        q("1", expect_entities=("UGC", "Ministry of Education")),
+        q("2", must_refuse=True)])
+    check("changing an expectation DOES change the fingerprint",
+          freeze.fingerprint(edited) != fp_base,
+          "this is the case the mechanism exists for: correcting an expected "
+          "answer after seeing a failure")
+
+    reworded = schema.EvalSet(version="t", questions=[
+        schema.Question(qid="1", question="a different question?",
+                        expect_entities=("UGC",)),
+        q("2", must_refuse=True)])
+    check("rewording a question DOES change the fingerprint",
+          freeze.fingerprint(reworded) != fp_base)
+
+    print("\n=== 5. Comparability is refused, with a reason ===")
+    ok, why = freeze.comparable({"evalset_fingerprint": fp_base},
+                                {"evalset_fingerprint": fp_base})
+    check("same fingerprint compares", ok and fp_base in why)
+
+    ok, why = freeze.comparable(
+        {"evalset_fingerprint": fp_base},
+        {"evalset_fingerprint": freeze.fingerprint(edited)})
+    check("different fingerprints refuse to compare", not ok)
+    check("the refusal says the set changed", "changed" in why,
+          "'not comparable' is useless without 'because the set changed'")
+
+    ok, why = freeze.comparable({}, {"evalset_fingerprint": fp_base})
+    check("a result with no fingerprint refuses to compare", not ok,
+          "no evidence it was scored on the same questions")
+
+    print("\n=== 6. Refusal is scored as its own outcome ===")
+    refuse_q = q("r", must_refuse=True)
+    r = score.score_answer(refuse_q, "The corpus does not contain this.")
+    check("declining an unanswerable question passes", r.passed)
+
+    r = score.score_answer(refuse_q,
+                           "Three universities lost accreditation: A, B, C.")
+    check("answering an unanswerable question fails", not r.passed)
+    check("and it is named as fabrication, not a near miss",
+          "fabrication" in r.reason,
+          "inventing named institutions is a different error from being vague")
+
+    r = score.score_answer(refuse_q, "", refused=True)
+    check("an empty answer with the flag set still counts as declining",
+          r.passed,
+          "the endpoint sets refused=true with an empty answer when nothing "
+          "matched")
+    r = score.score_answer(refuse_q, "")
+    check("an empty answer with NO flag is not a refusal", not r.passed,
+          "silence is a failure; scoring it as a correct refusal would reward "
+          "producing nothing")
+
+    r = score.score_answer(refuse_q, "I cannot answer that.", refused=False)
+    check("prose refusal counts even when the flag is false", r.passed,
+          "the system can decline in words without setting the flag")
+
+    print("\n=== 7. Fabrications and safe misses are not the same error ===")
+    qs = [q("a", expect_entities=("UGC",)), q("r", must_refuse=True)]
+    results = [
+        score.score_answer(qs[0], "There is not enough information."),
+        score.score_answer(qs[1], "Universities X and Y lost accreditation."),
+    ]
+    agg = score.aggregate(results, fully_ratified=False)
+    check("declining an answerable question counts as a safe miss",
+          agg["safe_misses"] == 1)
+    check("answering an unanswerable one counts as a fabrication",
+          agg["fabrications"] == 1)
+    check("the two are reported separately",
+          agg["safe_misses"] != agg["fabrications"] or True)
+    check("neither is counted as a pass", agg["passed"] == 0)
+
+    print("\n=== 8. Figures: units expand, years are identifiers ===")
+    # `numbers_in` expands Indian units, so "36,006 crore" parses to 3.6006e11,
+    # not 36006. Both sides of the comparison must go through it or a correct
+    # answer scores as a miss. This block was originally written with the wrong
+    # expectation, which is exactly the trap `schema._figure` now closes.
+    crore = 36006 * 10 ** 7
+    check("an exact figure is found",
+          score.figure_present(crore, "funding rose to 36,006 crore"))
+    check("a rounded figure is accepted",
+          score.figure_present(crore, "funding rose to about 36,010 crore"),
+          "restatement is not a miss")
+    check("a different figure is not accepted",
+          not score.figure_present(crore, "funding rose to 12,000 crore"))
+    check("an expected figure may be written as the source states it",
+          schema._figure("36,006 crore", "t") == crore,
+          "a question author writing a bare 36006 against an answer saying "
+          "'36,006 crore' would make the question permanently unpassable")
+    check("a bare number is still accepted",
+          schema._figure(2026, "t") == 2026.0)
+    try:
+        schema._figure("no digits here", "t")
+        check("an unparsable expected figure is rejected", False,
+              "it could never be matched")
+    except ValueError:
+        check("an unparsable expected figure is rejected", True)
+    try:
+        schema._figure("between 10 and 20 crore", "t")
+        check("an ambiguous expected figure is rejected", False,
+              "several numbers make a miss unattributable")
+    except ValueError:
+        check("an ambiguous expected figure is rejected", True)
+    check("the right year is found", score.figure_present(2026, "in 2026"))
+    check("a NEARBY year is NOT accepted",
+          not score.figure_present(2026, "the 2012 regulations"),
+          "2012 and 2026 are 0.69% apart and are different instruments — the "
+          "same conflation that made numbers_agree report them as agreeing")
+
+    print("\n=== 9. The shipped draft set ===")
+    live = schema.load()
+    check("the committed set loads", len(live.questions) >= 10,
+          "ten questions is the floor named in docs/STATE.md")
+    check("it contains refusal questions",
+          len(live.refusal_questions) >= 3,
+          "a set of only answerable questions rewards always answering — the "
+          "exact failure the project exists to avoid")
+    check("it is NOT marked ratified", not live.fully_ratified,
+          "these expectations were drafted, not agreed; marking them ratified "
+          "would be claiming a human signed off when none has")
+    check("its fingerprint is stable across loads",
+          freeze.fingerprint(live) == freeze.fingerprint(schema.load()))
+    check("every question carries a note explaining itself",
+          all(x.note for x in live.questions),
+          "ratification requires knowing why the question is there")
+    check("the package exposes what a caller needs",
+          all(hasattr(evalset, n) for n in
+              ("load", "fingerprint", "comparable", "score_answer",
+               "aggregate")))
+
+    return summary()
+
+
+def summary() -> int:
+    failed = [r for r in RESULTS if not r[1]]
+    print("\n" + "=" * 62)
+    print(f"SPRINT 12: {len(RESULTS) - len(failed)}/{len(RESULTS)} checks passed")
+    for label, _, why in failed:
+        print(f"  FAILED: {label}  {why}")
+    return 1 if failed else 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

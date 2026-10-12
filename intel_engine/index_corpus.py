@@ -65,6 +65,10 @@ def main(argv: list[str] | None = None) -> int:
     ap.add_argument("--dry-run", action="store_true",
                     help="chunk and report, embed nothing, write nothing")
     ap.add_argument("--model", default=None, help="override the embedding model")
+    ap.add_argument("--reindex", action="store_true",
+                    help="REBUILD chunks for documents already indexed, for "
+                         "use after the chunker changes (the default only "
+                         "touches un-chunked documents)")
     args = ap.parse_args(argv)
 
     before = store.chunk_stats()
@@ -78,10 +82,25 @@ def main(argv: list[str] | None = None) -> int:
             return 2
         print(f"embedder: {status['model']} ({status['dim']}-dim)")
 
-    pending = store.documents_needing_chunks(limit=args.limit)
-    if not pending:
-        print("\nNothing to do — every document with usable text is already chunked.")
-        return 0
+    if args.reindex:
+        # Rebuilding discards existing chunks and their vectors. That is safe in
+        # a way worth stating: `documents` is the source of truth and chunks are
+        # derived, so anything deleted here regenerates from text that is still
+        # stored. `save_chunks` is delete-then-insert inside one transaction per
+        # document, so this cannot duplicate or half-write. The cost is
+        # embedding time, not data.
+        pending = store.documents_already_chunked(limit=args.limit)
+        if not pending:
+            print("\nNothing to rebuild — no document is chunked yet.")
+            return 0
+        print(f"\nREINDEX: rebuilding chunks for {len(pending)} document(s) "
+              "already indexed.\n")
+    else:
+        pending = store.documents_needing_chunks(limit=args.limit)
+        if not pending:
+            print("\nNothing to do — every document with usable text is already "
+                  "chunked. Use --reindex to rebuild after a chunker change.")
+            return 0
     print(f"\n{len(pending)} document(s) to index\n")
 
     t0 = time.perf_counter()

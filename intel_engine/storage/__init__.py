@@ -27,6 +27,7 @@ from .repositories import (
     content_hash_exists,
     corpus_stats,
     doc_id_for,
+    documents_already_chunked,
     documents_needing_chunks,
     embedded_chunks,
     evaluation_history,
@@ -68,7 +69,8 @@ __all__ = [
     # new in Sprint 3 (addendum) — retrieval metadata + retained run metrics
     "record_retrievals", "retrieval_rows", "retrieval_summary", "run_history",
     # new in Sprint 4 — chunking and semantic retrieval
-    "save_chunks", "documents_needing_chunks", "embedded_chunks", "chunk_stats",
+    "save_chunks", "documents_needing_chunks",
+    "documents_already_chunked", "embedded_chunks", "chunk_stats",
     # new in Sprint 6 — multi-agent runs and their traces
     "finish_agent_run", "agent_runs",
     # new in Sprint 7 - stored evaluations

@@ -489,7 +489,38 @@ Full setup, model creation and troubleshooting: `docs/DEVELOPMENT.md`.
 
 ## 6. The next action
 
-**Build the frozen evaluation set. Everything else is now waiting on it.**
+**RATIFY the frozen evaluation set.** It now exists in draft (`evalset/`,
+`data/evalset_v1.json`): 14 questions, 4 of them questions the system should
+decline, with a content fingerprint that makes "frozen" enforceable rather than
+promised. What it does not have is agreement. Every question is
+`ratified: false`, and the runner withholds the headline score while that is
+true, because scoring against an expectation nobody has agreed to measures
+agreement with whoever drafted it.
+
+Ratification is reading, not coding — three judgements per question: is it worth
+answering, are the expectations really required rather than one phrasing among
+several, and for the refusal questions, is the corpus genuinely unable to answer
+(if a later ingest adds Bihar spending data, that question becomes wrong and must
+be retired, not kept).
+
+```bash
+venv\Scripts\python.exe -m evalset.run --check      # validate, call nothing
+venv\Scripts\python.exe -m evalset.run --out before.json
+```
+
+Its first run already paid for itself: it showed the system declining a question
+the corpus could answer, which led to the chunker defect below. That is what the
+set is for — the alternative was continuing to attribute refusals to a thin
+corpus.
+
+**Then: re-run `--reindex` coverage and re-measure.** 39 of 138 chunks began
+mid-word before the chunker fix; the fix cannot be credited until the index is
+rebuilt and the same questions are asked again.
+
+---
+
+**Superseded: build the frozen evaluation set. Everything else is now waiting
+on it.**
 
 "Grow the corpus" was the standing next action for several sprints. It has been
 done and it is no longer the binding constraint:

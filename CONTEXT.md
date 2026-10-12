@@ -77,6 +77,72 @@ Future work attaches at these seams and nowhere else.
 ## 7. Change Log
 Every structural edit is recorded here. Newest first.
 
+### 2026-10-12 (later) · Sprint 12 — the frozen evaluation set, and what it found
+
+**Built the thing every other measurement was waiting on** (`evalset/`,
+`data/evalset_v1.json`, `tests/test_sprint12_evalset.py`). 14 questions, 10
+answerable and **4 whose correct answer is a refusal** — a set of only
+answerable questions rewards a system that always answers something, which is
+the exact failure this project exists to avoid.
+
+What makes it frozen is a content fingerprint, not a convention. The way an
+evaluation set stops being frozen is never malicious: someone reads a failure,
+decides the expected answer was wrong, corrects it, re-runs, and the comparison
+is now meaningless with nothing saying so. `freeze.fingerprint()` hashes the
+questions and their expectations; `comparable()` refuses to compare two results
+whose fingerprints differ, **and says the set changed** rather than only that
+they are incomparable. `ratified` and `note` are deliberately excluded from the
+hash — otherwise the act of ratifying the set, which is the entire point, would
+discard every measurement taken against it.
+
+**The questions are drafted, not agreed, and the harness refuses to produce a
+headline score while that is true.** `score` comes back `None`, not `0.0`,
+because a number gets quoted and `None` has to be explained. Per-question
+detail is always returned, since that is what makes ratification possible.
+Ratifying means three judgements per question: is it worth answering, are the
+listed expectations really required rather than one phrasing of many, and for
+refusal questions, is the corpus genuinely unable to answer it.
+
+**It found something real on its first run, and it reframes a standing
+diagnosis.** Asked about the UGC equity regulations, the system declined.
+Tracing it: retrieval returned six relevant passages — one reading "UGC
+Rollback issue is in the news after the Central Government told the Supreme
+[Court]" — the context was non-empty, and the model answered `NOT_IN_CORPUS`
+anyway. Since Sprint 6 the docs have said the agents refuse because the corpus
+lacks the detail. Here the corpus demonstrably had it.
+
+**The cause was a chunker defect, and it was not cosmetic.** Documents whose
+text carries no sentence punctuation fall through to an over-long branch that
+cut at a character offset, producing chunks that began mid-word: "tion of
+questions to be determined until the process is over". **Measured: 39 of 138
+stored chunks (28%) began mid-word.** Those fragments still match on keywords,
+so they rank TOP, and the model is handed what reads as garbled text and
+declines. Cutting at the nearest space instead costs at most 120 characters of
+chunk length and is strictly better; a bounded lookback keeps input with no
+spaces at all (a long URL, a base64 blob) from stalling.
+
+**`index_corpus --reindex` was added because no path could reach the damage.**
+`documents_needing_chunks` deliberately excludes anything already chunked, so a
+fix to the chunker could never correct the existing index — a chunker
+improvement was unshippable by construction. Rebuilding is safe in a way worth
+stating: `documents` is the source of truth and chunks are derived, and
+`save_chunks` is already delete-then-insert inside one transaction per
+document, so the cost is embedding time, not data.
+
+**Also fixed, found by a test that was itself wrong.** `expect_figures` entries
+may now be written as the source states them (`"36,006 crore"`) and are
+normalised through `numbers_in`, the same parser the answer goes through.
+Without it a question author writing a bare `36006` could never match an answer
+saying "36,006 crore" — the question would be permanently unpassable and would
+read as a system failure. The scorer also holds years to exact match, for the
+third time in this codebase.
+
+**Corpus.** 80 documents, 72 chunked, 68 analysed · **351 claims** · 160
+entities. Tests: **753 checks across 11 suites**, all passing. (Sprint 9's count moves
+with the corpus because it asserts per exported example, so the headline figure
+is not a constant — worth knowing before reading a change in it as a
+regression.)
+
 ### 2026-10-12 · A topical gate on ingestion, and a negative calibration
 
 **Ingestion had no positive relevance test, and a quarter of the corpus was

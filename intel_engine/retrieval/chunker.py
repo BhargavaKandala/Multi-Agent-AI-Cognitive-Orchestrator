@@ -62,6 +62,25 @@ class Chunk:
         return h[:40]
 
 
+# How far back to look for a space before giving up and cutting mid-word. A
+# window rather than unbounded, because text with no spaces at all (a long URL,
+# a base64 blob) must still make progress rather than loop or collapse a chunk
+# to nothing.
+_WORD_LOOKBACK = 120
+
+
+def _word_boundary(text: str, position: int) -> int:
+    """The nearest word boundary at or before `position`.
+
+    Returns `position` unchanged when no space is within `_WORD_LOOKBACK`, so a
+    pathological run of non-space characters still advances.
+    """
+    if position >= len(text):
+        return len(text)
+    window = text.rfind(" ", max(0, position - _WORD_LOOKBACK), position + 1)
+    return window + 1 if window > 0 else position
+
+
 def _split_long(text: str, start: int) -> list[tuple[str, int, int]]:
     """Break one over-long paragraph on sentence boundaries."""
     out: list[tuple[str, int, int]] = []
@@ -85,12 +104,27 @@ def _split_long(text: str, start: int) -> list[tuple[str, int, int]]:
 
     # A single sentence longer than the ceiling: cut it. Recorded rather than
     # hidden, because it is the one case where a chunk can end mid-thought.
+    #
+    # It used to also end mid-WORD, and that was not cosmetic. Documents whose
+    # text carries no sentence punctuation — scraped pages, run-together prose —
+    # fall through to this branch, and a hard slice produced chunks beginning
+    # "tion of questions to be determined until the process is over". Those
+    # fragments still match on keywords, so they RANK TOP, and the model is then
+    # handed what reads as garbled text and declines. Measured: `/api/ask` was
+    # given six passages about the UGC equity regulations and answered
+    # NOT_IN_CORPUS — the material was retrieved and unreadable, not absent.
+    #
+    # Cutting at the nearest space instead is strictly better: a whole word
+    # costs at most `_WORD_LOOKBACK` characters of chunk length and no chunk
+    # starts mid-word.
     final: list[tuple[str, int, int]] = []
     for t, a, b in out:
         while len(t) > TARGET_CHARS * 2:
-            final.append((t[:TARGET_CHARS], a, a + TARGET_CHARS))
-            t = t[TARGET_CHARS - OVERLAP_CHARS:]
-            a = a + TARGET_CHARS - OVERLAP_CHARS
+            end = _word_boundary(t, TARGET_CHARS)
+            final.append((t[:end], a, a + end))
+            resume = _word_boundary(t, max(1, end - OVERLAP_CHARS))
+            t = t[resume:]
+            a = a + resume
         final.append((t, a, b))
     return final
 

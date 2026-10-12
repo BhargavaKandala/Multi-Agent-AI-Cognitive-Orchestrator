@@ -209,9 +209,26 @@ def main() -> int:
                        ("rejected_excluded", "excluded term"),
                        ("rejected_short", "too short"),
                        ("rejected_not_prose", "not prose"),
-                       ("rejected_duplicate_content", "duplicate body")):
+                       ("rejected_duplicate_content", "duplicate body"),
+                       # Counted into rejected_total from the start but not
+                       # printed, so nine off-domain rejections on the first
+                       # gated sweep were invisible — the breakdown did not add
+                       # up to the total and there was nothing to explain the
+                       # gap. Same defect as metrics that are computed and not
+                       # stored: produced is not the same as surfaced.
+                       ("rejected_off_domain", "off domain")):
         if d[key]:
             print(f"      {label:<23}: {d[key]}")
+    shown = sum(d[k] for k in (
+        "rejected_no_url", "rejected_excluded", "rejected_short",
+        "rejected_not_prose", "rejected_duplicate_content",
+        "rejected_off_domain"))
+    if shown != d["rejected_total"]:
+        # A breakdown that does not reconcile means a rejection path has no
+        # label, and the reader cannot tell which. Say so rather than printing
+        # numbers that silently disagree.
+        print(f"      {'UNACCOUNTED':<23}: {d['rejected_total'] - shown}"
+              "  <- a rejection path is missing a label")
     print("\n  per connector:")
     for name, counts in report.per_connector.items():
         print(f"    {name:<26} fetched {counts['fetched']:>3}  "

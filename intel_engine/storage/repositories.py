@@ -762,6 +762,29 @@ def save_chunks(document_id: int, rows: list[dict]) -> int:
     return len(rows)
 
 
+def documents_already_chunked(limit: int = 50) -> list[dict]:
+    """Documents that HAVE chunks, for rebuilding them after a chunker change.
+
+    Needed because `documents_needing_chunks` deliberately excludes anything
+    already chunked, so a fix to the chunker could never reach the existing
+    index. Measured case: 39 of 138 stored chunks began mid-word, written by a
+    splitter that cut at a character offset. Those chunks still match on
+    keywords and rank top, so the defect degraded answers rather than being
+    cosmetic, and no code path existed to correct them.
+    """
+    sub = select(chunks.c.document_id).distinct()
+    with engine().connect() as conn:
+        rows = conn.execute(
+            select(documents.c.document_id, documents.c.title,
+                   documents.c.content, documents.c.url)
+            .where(documents.c.content.isnot(None))
+            .where(func.length(documents.c.content) > 200)
+            .where(documents.c.document_id.in_(sub))
+            .order_by(func.length(documents.c.content).desc())
+            .limit(limit)).mappings().all()
+        return [dict(x) for x in rows]
+
+
 def documents_needing_chunks(limit: int = 50) -> list[dict]:
     """Documents with real text and no chunks yet, longest first.
 
