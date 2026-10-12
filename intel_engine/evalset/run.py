@@ -129,14 +129,18 @@ def main(argv: list[str] | None = None) -> int:
             if r.missing_phrases:
                 print(f"        missing phrases : {r.missing_phrases}")
 
-    agg = score.aggregate(results, fully_ratified=es.fully_ratified)
+    agg = score.aggregate(results, fully_ratified=es.fully_ratified,
+                          expected_qids=[q.qid for q in questions])
     agg["evalset_fingerprint"] = fp
     agg["evalset_version"] = es.version
     agg["timings"] = meta_by_qid
 
     print()
     print("=" * 62)
-    print(f"  questions scored      : {agg['questions']}")
+    print(f"  questions scored      : {agg['questions']}"
+          f" of {agg['questions_in_set']}")
+    if agg.get("coverage_warning"):
+        print(f"  INCOMPLETE RUN        : {agg['coverage_warning']}")
     print(f"  passed                : {agg['passed']}")
     print(f"  answerable passed     : {agg['answerable_passed']} "
           f"of {agg['answerable']}")

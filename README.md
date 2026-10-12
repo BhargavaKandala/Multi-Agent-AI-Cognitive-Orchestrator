@@ -22,22 +22,22 @@ oversold.
 
 ## Status
 
-**All 10 sprints built.** Sprint 8 is partial and Sprint 10's experiment is
-blocked on hardware — both documented honestly in `docs/STATE.md`. Branch `sprint-3-intelligence`; `main` holds the
-older stable v1.0.2 demo.
+**Twelve sprints built.** Two things are blocked on hardware and one on human
+judgement — all three documented in `docs/STATE.md`. Branch
+`sprint-3-intelligence`; `main` holds the older stable v1.0.2 demo.
 
 | What | Where it stands |
 |---|---|
-| Storage | PostgreSQL 16 + PostGIS, 16 tables, 6 migrations |
+| Storage | PostgreSQL 16 + PostGIS, 19 tables, 9 migrations |
 | Sources | News, government portals, government PDF reports, research papers |
-| Knowledge | 42 documents · 23 structured claims · 12 organisations · 8 relationships |
-| Search | Keyword **and** meaning-based, over 54 indexed text chunks |
+| Knowledge | 80 documents · **351 structured claims** · 160 organisations and people |
+| Search | Keyword **and** meaning-based, over 139 indexed text chunks |
 | Agents | 5 specialised roles; 2 of them use no AI at all |
 | Quality | every agent run graded deterministically; scores stored and plottable |
-| Geography | real gazetteer: 37 places, 36 states/UTs, coordinates from a lookup not a model |
-| Dataset | versioned export with a declared quality floor; 3 examples cleared it |
-| Baseline | extraction task measured: schema 0.67, entity F1 0.091 — the number a fine-tune must beat |
-| Tests | 506 automated checks, all passing, none of which call an AI model |
+| Geography | real gazetteer; **135 of 155 places located**, 15 state-level, 96 city-level |
+| Dataset | versioned export, declared quality floor; 41 documents clear it — below the 50 needed to split |
+| **Evaluation** | **14 frozen questions: 10 passed, 4 of 4 refusals correct, 0 fabrications, 0 wrong answers** |
+| Tests | **804 automated checks**, all passing, none of which call an AI model |
 
 ---
 
@@ -201,20 +201,27 @@ docker-compose.yml    the database container
 
 ## Testing
 
-Nine suites, run as plain scripts. Each exits non-zero if anything fails.
+Eleven suites, run as plain scripts. Each exits non-zero if anything fails.
+**804 checks total.**
 
 ```bash
 cd intel_engine
-venv\Scripts\python.exe -m tests.test_sprint1_storage       # 31 checks
-venv\Scripts\python.exe -m tests.test_sprint2_ingestion     # 67 checks
-venv\Scripts\python.exe -m tests.test_sprint3_intelligence  # 77 checks
-venv\Scripts\python.exe -m tests.test_sprint4_retrieval     # 66 checks
-venv\Scripts\python.exe -m tests.test_sprint6_agents        # 52 checks
-venv\Scripts\python.exe -m tests.test_sprint7_scoring       # 45 checks
-venv\Scripts\python.exe -m tests.test_sprint8_geo_analytics # 46 checks
-venv\Scripts\python.exe -m tests.test_sprint9_dataset       # 57 checks
-venv\Scripts\python.exe -m tests.test_sprint10_finetune     # 65 checks
+venv\Scripts\python.exe -m tests.test_sprint1_storage       #  31 checks
+venv\Scripts\python.exe -m tests.test_sprint2_ingestion     #  73 checks
+venv\Scripts\python.exe -m tests.test_sprint3_intelligence  #  81 checks
+venv\Scripts\python.exe -m tests.test_sprint4_retrieval     #  73 checks
+venv\Scripts\python.exe -m tests.test_sprint6_agents        #  52 checks
+venv\Scripts\python.exe -m tests.test_sprint7_scoring       #  45 checks
+venv\Scripts\python.exe -m tests.test_sprint8_geo_analytics #  46 checks
+venv\Scripts\python.exe -m tests.test_sprint9_dataset       # 201 checks
+venv\Scripts\python.exe -m tests.test_sprint10_finetune     #  65 checks
+venv\Scripts\python.exe -m tests.test_sprint11_semantic     #  43 checks
+venv\Scripts\python.exe -m tests.test_sprint12_evalset      #  94 checks
 ```
+
+Sprint 9's count moves with the corpus — it asserts per exported example — so
+the total is not a constant. Worth knowing before reading a change in it as a
+regression.
 
 **No test calls an AI model.** Anything a model would decide is replaced with a
 fixed value, so a test never changes its verdict based on what a model happened
@@ -235,29 +242,167 @@ to say that day.
 - Refusing to answer is treated as a correct outcome when the archive does not
   cover the question
 - Every retrieval is recorded, including documents that were rejected and why
+- **Measured against 14 frozen questions: 0 fabrications and 0 wrong answers.**
+  All four questions designed to invite invention were declined, including
+  "which private universities had their accreditation revoked in 2025" — where
+  a confident answer would have named real institutions that did no such thing.
+  Every failure was the system being too cautious, never wrong.
 
 ### Honestly weak
 
-- **The archive is too small to confirm anything.** All 23 claims have exactly
-  one source. The machinery that counts agreement between sources works and is
-  tested — it has simply never had two sources describing the same fact.
-- **Contradiction detection has never triggered on real data**, for the same
-  reason.
+- **Cross-checking between sources does not work, and "too little data" is no
+  longer the reason.** That was the explanation for weeks and it was wrong.
+  With 351 claims the deterministic path still finds nothing, because it
+  matches claims by *wording*. The obvious fix — compare meaning with the
+  embedding model — was built, measured, and **does not work either**: a wrong
+  match scored 0.942 against a genuinely matching pair's 0.937, so the wrong
+  answer outranked the right one and no threshold can separate them. Kept as an
+  inspection tool, wired to nothing.
+- **The system over-refuses.** Four of ten answerable evaluation questions were
+  declined although the archive held the material. Attributed: three are the
+  refusal instruction (the supporting passage ranked **#1** in one case), one is
+  a genuine retrieval miss at rank 38. Deliberately not tuned yet — loosening a
+  refusal rule is the change most likely to turn cautious misses into
+  fabrications, and the 0-fabrication result above is what would be risked.
+- **The evaluation set is drafted, not ratified.** Until a human agrees the
+  expected answers, the harness withholds any headline score on purpose.
 - **Confidence scores rank things; they are not probabilities.** Do not present
   them as percentages.
 - **Only the first 2,000 characters of each document are kept.** A speed setting
-  that now limits quality everywhere downstream.
-- **Locations are AI-guessed.** Place names are stored and a real coordinate
-  column exists, but no coordinates are filled in and there is no map.
-- **It is slow.** About 8 minutes for a full two-source run, on the processor.
+  made necessary by processor-only inference, now limiting quality everywhere
+  downstream. See the GPU section below — this is the cheapest thing a GPU buys
+  back.
+- **Locations are model-derived.** Coordinates come from a real gazetteer, but
+  what to look up is extracted by a model, and it sometimes offers non-places
+  ("NIRF Top Hundred") which fall back to a country centroid.
+- **It is slow.** About 8 minutes for a full two-source run, 76 seconds to
+  analyse one document, 2.3 seconds to embed one passage — all on the
+  processor.
 
 ### Not built yet
 
-The map itself (Sprint 8 — there is only one distinct place in the data, so a
-map would show one marker) and the fine-tuning *run* (Sprint 10 — the harness is
-built and tested, but training needs a GPU this machine does not have and far
-more data than the 3 examples that currently clear the quality floor). Nothing
-in the system trains or learns — the models are fixed files on disk.
+The fine-tuning *run* (Sprint 10 — the harness is built and tested, but
+training needs a GPU this machine does not have, and the export currently
+yields 41 examples against the 50 needed to split into train and test).
+**Nothing in the system trains or learns** — the models are fixed files on
+disk, and every "improvement" so far has been to the code around them.
+
+---
+
+## What is actually limiting this, and what a GPU would change
+
+Every model in this project runs **pinned to the CPU** (`num_gpu 0`), because
+this machine's CUDA runner reports an invalid kernel image and Windows Smart
+App Control blocks the compiled extensions that a GPU stack needs. That single
+constraint shaped the architecture, and it is worth being precise about what it
+costs — and about what it does *not*.
+
+### Measured, on this machine
+
+| Operation | Time | Per unit |
+|---|---|---|
+| Embed 139 passages | 320 s | **2.3 s each** |
+| Embed 312 claims | 655 s | 2.1 s each |
+| Extract claims from 41 documents | 52 min | **76 s each** |
+| Answer one question (`/api/ask`) | 30–110 s | — |
+| Run the 14-question evaluation set | ~12 min | ~50 s each |
+| Full two-source research run (`/api/run`) | 8–9 min | — |
+| Five agents over the archive | 136 s of work in 82 s wall | 1.65× parallel |
+
+### What a GPU would buy — estimated, not measured
+
+**These are projections, not results.** They cannot be measured here: the GPU
+runner does not start on this machine, so nothing below has been verified on
+this hardware. They are reasoned from how the work splits between reading a
+prompt and writing an answer.
+
+The important asymmetry: this system is **prompt-heavy and output-light**. It
+feeds a model ~2,000 characters of document and asks for a short block of JSON,
+or six passages and asks for a paragraph. Reading a prompt parallelises almost
+perfectly on a GPU (roughly 20–50× over a CPU); writing tokens does not
+(roughly 5–10×). So the gain lands where this project spends its time.
+
+| Operation | Now | Estimated on one consumer GPU | Factor | Time saved |
+|---|---|---|---|---|
+| Embedding a corpus | 320 s | 5–15 s | **20–60×** | ~95–98% |
+| Claim extraction per document | 76 s | 5–10 s | **8–15×** | ~87–93% |
+| Answering one question | 30–110 s | 4–12 s | **6–12×** | ~85–90% |
+| Whole evaluation set | ~12 min | 1–2 min | **6–12×** | ~85–90% |
+| Full research run | 8–9 min | 2–3 min | **3–4×** | ~65–70% |
+
+**Why the last row is so much worse, and why it is the honest headline.** A full
+run also fetches from the open web, parses PDFs and writes to PostgreSQL. None
+of that gets faster. Amdahl's law applies: once model time stops dominating,
+the remaining fixed costs set the floor. So the fair summary is **roughly
+85–90% off the model-bound work, but only 65–70% off an end-to-end run** — a
+3–4× speedup where it is measured end to end, not the 10× the per-stage numbers
+suggest in isolation.
+
+The embedding row is the one estimate I would defend most strongly, and also
+the least impressive: 2.3 seconds to embed one passage with a 137-million
+parameter model is not a hardware limit, it is **one call per passage with no
+batching**. Much of that 20–60× is available on the CPU today by batching, and
+only the remainder is really about the GPU.
+
+### What a GPU *unlocks*, which matters more than the speed
+
+Speed is the least interesting part. Five things are currently **impossible**,
+not merely slow:
+
+1. **Fine-tuning at all.** The Sprint 10 harness is built, tested, and has
+   never run. A measured baseline exists specifically so an improvement could
+   be proven rather than asserted — and **what that improvement would be is
+   unknown**, because it has not been measured. No percentage is offered here
+   for that reason.
+2. **Removing the 2,000-character cap.** Documents are truncated because long
+   prompts are slow on a CPU. Lifting it means claims extracted from whole
+   documents instead of opening paragraphs — more claims, and better ones. This
+   is probably the single largest quality gain available, and it is a one-line
+   change *given the hardware*.
+3. **Larger models.** 8B is the practical ceiling now. A 24 GB card runs 14B–32B
+   comfortably; 48 GB runs a 70B at 4-bit. Extraction quality and the
+   over-refusal problem are both plausibly model-capacity problems — though that
+   is a hypothesis the evaluation set now exists to test, not a conclusion.
+4. **Cross-encoder reranking.** The one retrieval miss sits at rank 38 of 139.
+   A reranker over the top 50 is the standard fix and is far too slow on a CPU.
+5. **Genuinely parallel agents.** The five agents currently achieve 1.65×
+   because they contend for one CPU-pinned model. With batched serving they
+   would overlap properly.
+
+### Better ways to run LLMs on a GPU than this project currently can
+
+Ollama is the right choice here precisely *because* it is SAC-safe and simple.
+On a GPU, these would be better:
+
+- **vLLM, TGI or SGLang instead of Ollama.** Continuous batching and paged
+  attention give large throughput multiples under concurrency — which is
+  exactly the shape of this workload, where 41 documents are analysed in a row.
+- **Prefix / KV-cache reuse.** The five agents share a long identical corpus
+  preamble and currently re-read it every time. Caching that prefix is close to
+  free and removes most of the repeated prompt cost.
+- **Batched embedding.** One call per chunk is the current design; batches of
+  32–64 are the obvious fix, and partly worth doing on the CPU too.
+- **4-bit serving (AWQ / GPTQ / Marlin), bf16 for training.** Quantised serving
+  roughly doubles the model size that fits; training wants the higher precision.
+- **QLoRA for the fine-tune.** Adapters on a quantised base fit a single
+  consumer card, which is what the Sprint 10 harness was written against.
+- **Speculative decoding.** A 3B draft model proposing for an 8B judge
+  typically gives 2–3× on generation — the part a GPU helps least with.
+- **Constrained decoding** (XGrammar, Outlines). Already using
+  `json_schema`-structured output; on a GPU, enforcing the grammar is nearly
+  free, which would push the 0.67 schema-validity baseline toward 1.0.
+- **Flash Attention 2**, which mostly matters once prompts get long — i.e.
+  immediately after the 2,000-character cap comes off.
+
+### The honest bottom line
+
+A GPU would make this project roughly **3–4× faster end to end** and **8–15×
+faster on the model-bound stages** — but the real argument for one is not speed.
+It is that fine-tuning, full-document extraction, reranking and larger models
+are all currently **unavailable at any runtime**, and three of those four are
+better bets for improving answer quality than anything the current hardware
+allows. The slow parts are an inconvenience; the impossible parts are the
+ceiling.
 
 ---
 

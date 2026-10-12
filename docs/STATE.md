@@ -506,9 +506,16 @@ several, and for the refusal questions, is the corpus genuinely unable to answer
 be retired, not kept).
 
 ```bash
+venv\Scripts\python.exe -m evalset.review           # THE WORKSHEET — start here
+venv\Scripts\python.exe -m evalset.diagnose --failed-only
 venv\Scripts\python.exe -m evalset.run --check      # validate, call nothing
-venv\Scripts\python.exe -m evalset.run --out before.json
+venv\Scripts\python.exe -m evalset.run --out after.json
 ```
+
+`evalset.review` renders each question with its expectations, the answer the
+system actually gave, what it was scored a miss on and why the question exists
+— which is what makes the three judgements possible without re-running
+anything. Answers are retained in the saved run for exactly this reason.
 
 **The four safe misses are now attributed** (`python -m evalset.diagnose
 --failed-only`): three are the refusal prompt, one is retrieval. In the

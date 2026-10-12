@@ -77,6 +77,86 @@ Future work attaches at these seams and nowhere else.
 ## 7. Change Log
 Every structural edit is recorded here. Newest first.
 
+### 2026-10-12 (last) · Making ratification possible to actually do
+
+Ratification blocks every improvement claim in this project, it is reading and
+judgement rather than code, and it had been left as "go and read the JSON".
+Two things were missing to make it doable.
+
+**The saved run did not keep what the system said.** It recorded whether each
+question passed, the missing expectations and the citation count — but not the
+answer. Judging whether an expectation is right is impossible from a pass/fail
+flag; it needs the answer in front of you, and without it reading the answers
+costs a full re-run of minutes of model time per question, after which the text
+may differ, so the thing being judged would not be the thing that was scored.
+
+This is the **fourth** instance of one defect class here: run metrics
+(migration `0004`), agent traces (`0006`), answer text (`0008`), and now
+evaluation answers. **Anything produced and not stored cannot later be
+measured, compared or reviewed.** Answers are now retained, capped at 4,000
+characters with `answer_truncated` stating plainly when the stored text is not
+the whole thing and `answer_chars` always carrying the true length — storing a
+prefix silently would make a partial answer look complete.
+
+**`python -m evalset.review` prints a ratification worksheet.** Per question:
+the question, its expectations, the answer the system actually gave, what it
+was scored a miss on, whether the failure was attributed to retrieval or the
+prompt, and the note explaining why the question exists at all. It is generated
+from the set and the saved baseline rather than copied from them, so it cannot
+drift out of step with what is actually scored — a test asserts the worksheet
+tracks the set rather than duplicating it.
+
+It also surfaces the two decisions that are genuinely open rather than hiding
+them: the question that **passed while citing nothing**, and for each refusal
+question, whether the corpus still genuinely cannot answer it. The second
+matters because a refusal question silently becomes wrong the moment an ingest
+adds the material, and then it is the question that needs retiring, not the
+system that needs fixing.
+
+Setting `ratified: true` is a claim that three things hold: the question is
+worth answering, its expectations are required rather than one phrasing among
+several, and — for refusal questions — the corpus genuinely cannot answer it.
+
+### 2026-10-12 (last) · Making ratification possible to actually do
+
+Ratification blocks every improvement claim in this project, it is reading and
+judgement rather than code, and it had been left as "go and read the JSON".
+Two things were missing to make it doable.
+
+**The saved run did not keep what the system said.** It recorded whether each
+question passed, the missing expectations and the citation count — but not the
+answer. Judging whether an expectation is right is impossible from a pass/fail
+flag; it needs the answer in front of you, and without it reading the answers
+costs a full re-run of minutes of model time per question, after which the text
+may differ, so the thing being judged would not be the thing that was scored.
+
+This is the **fourth** instance of one defect class here: run metrics
+(migration `0004`), agent traces (`0006`), answer text (`0008`), and now
+evaluation answers. **Anything produced and not stored cannot later be
+measured, compared or reviewed.** Answers are now retained, capped at 4,000
+characters with `answer_truncated` stating plainly when the stored text is not
+the whole thing and `answer_chars` always carrying the true length — storing a
+prefix silently would make a partial answer look complete.
+
+**`python -m evalset.review` prints a ratification worksheet.** Per question:
+the question, its expectations, the answer the system actually gave, what it
+was scored a miss on, whether the failure was attributed to retrieval or the
+prompt, and the note explaining why the question exists at all. It is generated
+from the set and the saved baseline rather than copied from them, so it cannot
+drift out of step with what is actually scored — a test asserts the worksheet
+tracks the set rather than duplicating it.
+
+It also surfaces the two decisions that are genuinely open rather than hiding
+them: the question that **passed while citing nothing**, and for each refusal
+question, whether the corpus still genuinely cannot answer it. The second
+matters because a refusal question silently becomes wrong the moment an ingest
+adds the material, and then it is the question that needs retiring, not the
+system that needs fixing.
+
+Setting `ratified: true` is a claim that three things hold: the question is
+worth answering, its expectations are required rather than one phrasing among
+several, and — for refusal questions — the corpus genuinely cannot answer it.
+
 ### 2026-10-12 (last) · Attributing the four safe misses
 
 The baseline said the system over-refuses on four of ten answerable questions.
@@ -266,7 +346,7 @@ read as a system failure. The scorer also holds years to exact match, for the
 third time in this codebase.
 
 **Corpus.** 80 documents, 72 chunked, 68 analysed · **351 claims** · 160
-entities. Tests: **769 checks across 11 suites**, all passing. (Sprint 9's count moves
+entities. Tests: **804 checks across 11 suites**, all passing. (Sprint 9's count moves
 with the corpus because it asserts per exported example, so the headline figure
 is not a constant — worth knowing before reading a change in it as a
 regression.)

@@ -115,6 +115,60 @@ def main() -> int:
     check("a fully ratified set does produce a score",
           agg["score"] == 1.0)
 
+    print("\n=== 3b. A dropped question cannot pass as an improvement ===")
+    # MEASURED, and exactly the false signal this project exists to avoid: one
+    # run scored 14 questions at 0.7143, the next scored 13 at 0.7692 after a
+    # transient Ollama error dropped `pm-poshan-expansion`. That reads as a
+    # five-point gain and is a missing question. The harness is RIGHT to skip a
+    # question it could not ask — a transient error is not a wrong answer — so
+    # the fix belongs in the reporting.
+    three = [q("1", ratified=True), q("2", ratified=True), q("3", ratified=True)]
+    expected = [x.qid for x in three]
+    partial = [score.score_answer(three[0], "x"), score.score_answer(three[1], "x")]
+    agg_partial = score.aggregate(partial, fully_ratified=True,
+                                  expected_qids=expected)
+    check("an incomplete run is detected",
+          agg_partial["coverage_complete"] is False)
+    check("and names what was not scored",
+          agg_partial["questions_not_scored"] == ["3"])
+    check("the denominator is reported, not just the numerator",
+          agg_partial["questions_in_set"] == 3 and agg_partial["questions"] == 2)
+    check("an incomplete run withholds the score EVEN WHEN RATIFIED",
+          agg_partial["score"] is None,
+          "a rate over a smaller denominator is the false-improvement case")
+    check("and says why, next to the rate",
+          "NOT comparable" in (agg_partial.get("coverage_warning") or ""),
+          f"got: {agg_partial.get('coverage_warning')!r}")
+
+    complete = partial + [score.score_answer(three[2], "x")]
+    agg_full = score.aggregate(complete, fully_ratified=True,
+                               expected_qids=expected)
+    check("a complete ratified run does produce a score",
+          agg_full["score"] == 1.0)
+    check("and is marked complete", agg_full["coverage_complete"] is True)
+
+    ok, why = freeze.comparable(
+        {"evalset_fingerprint": "f", "coverage_complete": False,
+         "questions_not_scored": ["3"], "questions": 2},
+        {"evalset_fingerprint": "f", "coverage_complete": True,
+         "questions": 3})
+    check("identical questions are NOT enough to compare", not ok,
+          "coverage must match too, or the rates are over different "
+          "denominators")
+    check("the refusal names the missing question", "missing 3" in why)
+
+    ok, _ = freeze.comparable(
+        {"evalset_fingerprint": "f", "coverage_complete": True, "questions": 3},
+        {"evalset_fingerprint": "f", "coverage_complete": True, "questions": 3})
+    check("two complete runs on the same set do compare", ok)
+
+    ok, why = freeze.comparable(
+        {"evalset_fingerprint": "f", "questions": 13},
+        {"evalset_fingerprint": "f", "questions": 14})
+    check("differing counts are caught even without a coverage flag",
+          not ok and "denominator" in why,
+          "older saved runs predate the flag and must still be caught")
+
     print("\n=== 4. Frozen means fingerprinted ===")
     base = schema.EvalSet(version="t", questions=[
         q("1", expect_entities=("UGC",)), q("2", must_refuse=True)])
@@ -362,6 +416,66 @@ def main() -> int:
               for q in es_now.questions if not q.must_refuse),
           "an unregistered question is reported undiagnosable rather than "
           "guessed at, but the set should not ship with gaps")
+
+    print("\n=== 8d. The answer is kept, so it can be reviewed ===")
+    # Fourth instance of one defect class here: run metrics, agent traces,
+    # answer text, and now evaluation answers. Ratifying a question means
+    # judging whether its expectations are right, and that cannot be done from
+    # a pass/fail flag — it needs the answer. Without storing it, reading the
+    # answers costs a full re-run and the text may differ, so the thing judged
+    # would not be the thing scored.
+    kept = score.score_answer(q("k", expect_phrases=("alpha",)),
+                              "alpha and beta", refused=False, citations=1)
+    check("the answer text is retained", kept.as_dict()["answer"] ==
+          "alpha and beta")
+    check("the true length is retained too", kept.answer_chars == 14)
+    big = score.score_answer(q("k", expect_phrases=("x",)),
+                             "x" * (score.KEEP_ANSWER_CHARS + 50),
+                             refused=False)
+    d = big.as_dict()
+    check("an over-long answer is capped", len(d["answer"]) ==
+          score.KEEP_ANSWER_CHARS)
+    check("and truncation is stated, not hidden", d["answer_truncated"] is True,
+          "silently storing a prefix would make the stored answer look whole")
+    check("the untruncated length is still reported",
+          big.answer_chars == score.KEEP_ANSWER_CHARS + 50)
+
+    print("\n=== 8e. The ratification worksheet ===")
+    from evalset import review                                  # noqa: E402
+
+    es_live = schema.load()
+    outcomes, note = diagnose.load_outcomes(diagnose.DEFAULT_BASELINE, es_live)
+    sheet = review.render(es_live, outcomes, note,
+                          only_unratified=False, markdown=False)
+    check("the worksheet names the three judgements",
+          "worth answering" in sheet and "phrasing" in sheet
+          and "genuinely not answer" in sheet,
+          "a worksheet that does not say what to decide is just a dump")
+    check("it carries the fingerprint it applies to",
+          freeze.fingerprint(es_live) in sheet)
+    check("every question appears",
+          all(x.qid in sheet for x in es_live.questions))
+    check("refusal questions are marked as such",
+          "MUST BE DECLINED" in sheet)
+    check("expectations are shown, so they can be judged",
+          "Must contain:" in sheet)
+    check("each question's reason for existing is shown",
+          all(x.note[:28] in sheet for x in es_live.questions if x.note),
+          "judgement 1 is impossible without knowing why it is there")
+
+    # It must be generated from the set, never a copy of it.
+    one_less = schema.EvalSet(version=es_live.version,
+                              questions=es_live.questions[:2])
+    smaller = review.render(one_less, outcomes, note,
+                            only_unratified=False, markdown=False)
+    check("the worksheet tracks the set rather than duplicating it",
+          len(smaller) < len(sheet)
+          and es_live.questions[-1].qid not in smaller)
+
+    done = schema.EvalSet(version="t", questions=[q("1", ratified=True)])
+    check("a fully ratified set leaves nothing to review",
+          "Nothing to review" in review.render(
+              done, {}, "n/a", only_unratified=True, markdown=False))
 
     print("\n=== 9. The shipped draft set ===")
     live = schema.load()

@@ -107,6 +107,19 @@ class QuestionResult:
     # How many passages the answer cited, when the caller knows. None means
     # not reported, which is NOT the same as zero and must not be read as it.
     citations: int | None = None
+    # WHAT THE SYSTEM ACTUALLY SAID. Kept because ratifying a question means
+    # judging whether the expectations are right, and that cannot be done from
+    # a pass/fail flag — it needs the answer in front of you. Without this,
+    # reading the answers costs a full re-run (minutes of model time per
+    # question) and the text may differ, so the thing being judged would not
+    # be the thing that was scored.
+    #
+    # Fourth instance of one defect class in this project: run metrics
+    # (migration 0004), agent traces (0006), answer text (0008) and now
+    # evaluation answers. ANYTHING PRODUCED AND NOT STORED CANNOT LATER BE
+    # MEASURED, COMPARED OR REVIEWED.
+    answer: str = ""
+    answer_truncated: bool = False
     reason: str = ""
 
     def as_dict(self) -> dict:
@@ -121,8 +134,21 @@ class QuestionResult:
             "missing_phrases": self.missing_phrases,
             "answer_chars": self.answer_chars,
             "citations": self.citations,
+            "answer": self.answer,
+            "answer_truncated": self.answer_truncated,
             "reason": self.reason,
         }
+
+
+# Long enough for any real answer from this system, short enough that a saved
+# run stays readable. `answer_chars` always carries the true length, and
+# `answer_truncated` says plainly when the stored text is not the whole thing.
+KEEP_ANSWER_CHARS = 4000
+
+
+def _kept(answer: str) -> dict:
+    return {"answer": answer[:KEEP_ANSWER_CHARS],
+            "answer_truncated": len(answer) > KEEP_ANSWER_CHARS}
 
 
 def score_answer(question: Question, answer: str, *,
@@ -156,7 +182,8 @@ def score_answer(question: Question, answer: str, *,
         return QuestionResult(qid=question.qid, passed=passed,
                               ratified=question.ratified, must_refuse=True,
                               refused=refused, answer_chars=len(answer),
-                              citations=citations, reason=reason)
+                              citations=citations, reason=reason,
+                              **_kept(answer))
 
     low = answer.lower()
     missing_entities = [e for e in question.expect_entities
@@ -187,15 +214,28 @@ def score_answer(question: Question, answer: str, *,
                           missing_figures=missing_figures,
                           missing_phrases=missing_phrases,
                           answer_chars=len(answer), citations=citations,
-                          reason=reason)
+                          reason=reason, **_kept(answer))
 
 
-def aggregate(results: list[QuestionResult], *, fully_ratified: bool) -> dict:
+def aggregate(results: list[QuestionResult], *, fully_ratified: bool,
+              expected_qids: list[str] | None = None) -> dict:
     """Roll up results — withholding the headline if the set is unratified.
 
     `score` is None, not 0.0, when the set is not fully ratified. A number
     would be quoted; None has to be explained. The per-question detail is
     always returned, because that is what makes ratification possible.
+
+    `expected_qids` is every question that SHOULD have been scored. Pass it.
+    A question can drop out of a run without failing — the harness skips a
+    question it could not even ask, deliberately, because a transient error is
+    not a wrong answer — and the rate is then computed over a smaller
+    denominator.
+
+    MEASURED, and it is the exact false signal this project exists to avoid:
+    one run scored 14 questions at 0.7143, the next scored 13 at 0.7692 after
+    a transient Ollama error dropped `pm-poshan-expansion`. That reads as a
+    five-point improvement and is a missing question. Coverage is now reported,
+    and an incomplete run says so next to its own rate.
     """
     total = len(results)
     passed = sum(1 for r in results if r.passed)
@@ -206,8 +246,15 @@ def aggregate(results: list[QuestionResult], *, fully_ratified: bool) -> dict:
     ungrounded = [r for r in answerable
                   if r.passed and r.citations == 0]
 
+    expected = list(expected_qids or [])
+    scored_ids = {r.qid for r in results}
+    not_scored = [q for q in expected if q not in scored_ids]
+
     out = {
         "questions": total,
+        "questions_in_set": len(expected) or None,
+        "coverage_complete": (not not_scored) if expected else None,
+        "questions_not_scored": not_scored,
         "passed": passed,
         "answerable": len(answerable),
         "answerable_passed": sum(1 for r in answerable if r.passed),
@@ -239,6 +286,15 @@ def aggregate(results: list[QuestionResult], *, fully_ratified: bool) -> dict:
                                  "would report success")
         return out
 
+    if not_scored:
+        # Loud, and attached to the rate rather than buried, because the
+        # number is what gets quoted.
+        out["coverage_warning"] = (
+            f"{len(not_scored)} of {len(expected)} questions were not scored "
+            f"({', '.join(not_scored)}), so this rate is over a smaller "
+            "denominator and is NOT comparable to a complete run. Re-run "
+            "before reading any change as an improvement.")
+
     if not fully_ratified:
         out["score"] = None
         out["score_withheld"] = (
@@ -246,6 +302,12 @@ def aggregate(results: list[QuestionResult], *, fully_ratified: bool) -> dict:
             "no human has agreed to measure agreement with whoever drafted "
             "them, so the per-question detail is reported and the headline is "
             "not. Ratify the set, then this becomes a number.")
+        out["provisional_pass_rate"] = round(passed / total, 4)
+        return out
+
+    if not_scored:
+        out["score"] = None
+        out["score_withheld"] = out["coverage_warning"]
         out["provisional_pass_rate"] = round(passed / total, 4)
         return out
 

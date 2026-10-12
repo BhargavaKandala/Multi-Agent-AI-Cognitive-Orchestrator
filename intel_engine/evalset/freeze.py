@@ -67,4 +67,24 @@ def comparable(result_a: dict, result_b: dict) -> tuple[bool, str]:
         return False, (f"the evaluation set changed between these runs "
                        f"({fa} vs {fb}): any difference in score may be the "
                        "set rather than the system")
-    return True, f"same evaluation set ({fa})"
+    # Identical questions are necessary but NOT sufficient. A run that failed
+    # to ask one of them covers a smaller denominator, and its rate will differ
+    # for that reason alone. Measured: 0.7143 over 14 against 0.7692 over 13,
+    # which reads as an improvement and is a dropped question.
+    ca = result_a.get("coverage_complete")
+    cb = result_b.get("coverage_complete")
+    if ca is False or cb is False:
+        which = []
+        for tag, res in (("first", result_a), ("second", result_b)):
+            missing = res.get("questions_not_scored") or []
+            if missing:
+                which.append(f"{tag} is missing {', '.join(missing)}")
+        return False, ("the evaluation set matches, but a run did not score "
+                       "every question (" + "; ".join(which) + "), so the "
+                       "rates are over different denominators")
+    na, nb = result_a.get("questions"), result_b.get("questions")
+    if na is not None and nb is not None and na != nb:
+        return False, (f"same questions but a different number were scored "
+                       f"({na} vs {nb}); the rates are not over the same "
+                       "denominator")
+    return True, f"same evaluation set ({fa}), same coverage"
