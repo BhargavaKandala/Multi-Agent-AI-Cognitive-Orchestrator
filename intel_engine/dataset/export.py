@@ -64,7 +64,11 @@ def extraction_examples() -> tuple[list[dict], dict]:
     examples: list[dict] = []
 
     for d in docs:
-        reason = quality.document_ok(d["chars"], d["findings"])
+        # Title + opening of the body, matching what the ingestion gate reads,
+        # so a document is judged the same way on the way in and on the way out.
+        reason = quality.document_ok(
+            d["chars"], d["findings"],
+            topic_text=f"{d['title']} {(d['content'] or '')[:600]}")
         if reason:
             rejected[reason] = rejected.get(reason, 0) + 1
             continue

@@ -116,10 +116,34 @@ instruments entirely. Years are identifiers and now require exact match. This
 is the same conflation that produced `10 vs 2020` in contradiction detection,
 in a second place.
 
+**The same gate was needed on the way OUT, and it has a cost worth stating.**
+Blocking new off-domain documents does nothing about the ones already stored,
+and `dataset/quality.document_ok` checked only length and claim count — which
+establish that a document is SUBSTANTIAL, not that it is RELEVANT. The 17
+off-domain documents were long and claim-rich, so they cleared both floors and
+would have been exported as training data for an education-policy model.
+`off_domain` is now a declared rejection reason, recorded in `criteria()` so it
+appears in the dataset card, and applied after the size floors so a short junk
+document is still reported as short.
+
+Measured: the export went from 60 candidate documents to **41 qualifying, 17
+rejected as off-domain (28%)**. That is the right trade — 41 clean examples beat
+58 diluted ones — but it dropped the export to 41 examples against a split
+floor of 50, so `split()` now returns `usable: false, pooled: true` and the
+dataset cannot be divided into train and test.
+
+**The floor was deliberately NOT lowered to 41.** Tuning a guard until its own
+output looks acceptable is the failure this session kept finding elsewhere, and
+doing it here would mean the split floor no longer means anything. The honest
+consequence is that the corpus needs roughly **nine more on-domain documents** —
+which is now a specific, measured requirement rather than a general wish to
+"grow the corpus".
+
 **Corpus.** 41 documents analysed (192/192 proposals accepted), taking claims to
 **312** and entities to 144; all 312 claims embedded. Geography reached 135 of
-155 locations with coordinates, 15 state-level and 96 city-level. Tests: **723
-checks across 10 suites**, all passing.
+155 locations with coordinates, 15 state-level and 96 city-level. Tests: **679
+checks across 10 suites**, all passing — down from 723 because Sprint 9 asserts
+per exported example, and 17 documents left the export.
 
 ### 2026-10-02 (later) · State extraction, semantic corroboration, the map
 

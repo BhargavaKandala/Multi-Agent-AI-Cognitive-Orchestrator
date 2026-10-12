@@ -450,7 +450,7 @@ For scale, three weeks ago that line read "42 documents · 23 claims". The
 collection stopped being the limiting factor, which is what made the next set
 of problems visible.
 
-**Tests:** **723 checks across ten suites** — 31, 73, 81, 66, 52, 45, 46, 221,
+**Tests:** **679 checks across ten suites** — 31, 73, 81, 66, 52, 45, 46, 177,
 65, 43 — all passing.
 **No test calls an AI model.** Anything a model would decide is substituted with
 a fixed value, so a suite never changes its verdict based on what a model
@@ -458,6 +458,17 @@ happened to say that day.
 
 **Honest weaknesses**, recorded because a demo invites the opposite:
 
+- **Cleaning the collection made the training set too small to split.** A
+  quarter of what had been collected was off-topic, and because those documents
+  were long and claim-rich they passed every quality check — length and claim
+  count show that a document is *substantial*, not that it is *relevant*. They
+  are now excluded, which took the training set from 60 documents to 41. The
+  floor for splitting into train and test is 50, so it is now below it, and the
+  export says so instead of splitting anyway.
+
+  The floor was deliberately not lowered to 41. A limit that moves whenever the
+  data falls short is not a limit. What this means in practice is concrete and
+  small: about nine more on-topic documents.
 - **Cross-checking still does not work, and the reason is no longer "too
   little data".** That was the stated explanation for weeks and it was wrong.
   With 312 claims the machinery still reports almost nothing, because it

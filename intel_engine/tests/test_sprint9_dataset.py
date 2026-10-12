@@ -53,6 +53,34 @@ def main() -> int:
           quality.document_ok(5000, 0) == "no_accepted_findings")
     check("a good document is accepted",
           quality.document_ok(5000, 3) is None)
+
+    # The size floors say a document is SUBSTANTIAL, not RELEVANT. Measured on
+    # the live corpus: 17 of 60 candidate documents (28%) were off-domain and
+    # long and claim-rich, so they cleared both floors above and would have been
+    # exported as training data for an education-policy model.
+    on_topic = "Samagra Shiksha allocation cleared for all districts"
+    off_topic = ("Cryo-EM reveals the quaternary architecture of a bacterial "
+                 "toxin complex at 2.8 angstrom resolution")
+    check("an off-domain document is rejected by reason",
+          quality.document_ok(5000, 3, off_topic) == "off_domain",
+          "teaching a model off-domain text is worse than teaching it less")
+    check("an on-domain document still passes",
+          quality.document_ok(5000, 3, on_topic) is None)
+    check("off_domain is a declared rejection reason",
+          "off_domain" in quality.REJECTION_REASONS,
+          "an undeclared reason would not appear in the dataset card")
+    check("the topical floor is recorded in the criteria",
+          quality.criteria().get("require_on_topic") is True,
+          "the floor is stored with every export so a change to it is visible "
+          "in the record rather than an unexplained change in the counts")
+    check("size floors are applied before topic",
+          quality.document_ok(50, 3, off_topic) == "document_too_short",
+          "a short junk document should be reported as short, not mis-"
+          "attributed to being off-domain")
+    check("omitting the text checks the size floors only",
+          quality.document_ok(5000, 3) is None,
+          "callers testing the floors in isolation must not trip the topic "
+          "check, but export.py always passes the text")
     check("a low-scoring answer is rejected",
           quality.answer_ok(0.5, True, True) == "composite_below_floor")
     check("an unpassed answer is rejected",

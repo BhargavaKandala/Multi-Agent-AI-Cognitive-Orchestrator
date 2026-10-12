@@ -513,12 +513,21 @@ So: **10–20 questions with agreed answers, committed and never edited.** Until
 that exists, no claim of the form "this change made it better" can be
 supported — which is the one claim the project most needs to be able to make.
 
-Second, now cheap and worth doing: the corpus still needs *precision*, not just
-volume. Ingestion previously had no positive topical test, so 26% of what was
-stored was off-domain (cryo-EM structures, Jakarta urbanism, Scottish drug
-policy). `domain.is_on_topic` now gates it, measured at 17 rejections of 66
-with no legitimate document among them. The 17 already in the archive are still
-there and should be either removed or excluded from export.
+Second, and now specific: **the corpus needs roughly nine more on-domain
+documents.** Ingestion previously had no positive topical test, so 26% of what
+was stored was off-domain (cryo-EM structures, Jakarta urbanism, Scottish drug
+policy). `domain.is_on_topic` now gates ingestion, and `off_domain` is a
+declared rejection reason in the dataset export as well — the gate stops new
+off-domain documents, the export floor stops the ones already stored from
+reaching a training set.
+
+The cost is stated rather than hidden: the export went from 60 candidates to 41
+qualifying, which is below the 50-example split floor, so `split()` returns
+`usable: false, pooled: true` and the dataset cannot be divided into train and
+test. **The floor was not lowered to match.** Tuning a guard until its own
+output passes is the failure mode this project keeps finding, and a split floor
+that moves to accommodate the data is not a floor. Nine more on-domain
+documents clears it.
 
 ```bash
 venv\Scripts\python.exe -m ingest --limit 20        # now topically gated
