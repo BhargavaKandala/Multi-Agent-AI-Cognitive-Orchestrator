@@ -34,4 +34,5 @@ judgement deterministic: a model grading its own output is not a measurement.
 from .schema import (EXPECTED_KINDS, Question, EvalSet,  # noqa: F401
                      load, DEFAULT_PATH)
 from .freeze import fingerprint, comparable  # noqa: F401
-from .score import QuestionResult, score_answer, aggregate  # noqa: F401
+from .score import (QuestionResult, score_answer,  # noqa: F401
+                    aggregate, satisfied)

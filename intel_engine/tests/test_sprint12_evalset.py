@@ -250,6 +250,36 @@ def main() -> int:
           "2012 and 2026 are 0.69% apart and are different instruments — the "
           "same conflation that made numbers_agree report them as agreeing")
 
+    print("\n=== 8b. An entity may be named more than one way ===")
+    check("either alternative satisfies the expectation",
+          score.satisfied("University Grants Commission|UGC",
+                          "the ugc kept them in abeyance")
+          and score.satisfied("University Grants Commission|UGC",
+                              "the university grants commission acted"))
+    check("neither form present is still a miss",
+          not score.satisfied("University Grants Commission|UGC",
+                              "the ministry responded"))
+    check("a single form still works unchanged",
+          score.satisfied("Madhya Pradesh", "schools in madhya pradesh"))
+    check("empty alternatives cannot match everything",
+          not score.satisfied("|", "any answer at all"),
+          "a stray separator must not turn into a question that always passes")
+
+    # The real case: a correct, three-citation answer that used the
+    # abbreviation was being scored a miss.
+    real = ("The UGC (Promotion of Equity in Higher Education Institutions) "
+            "Regulations, 2026, have been kept in abeyance by the Supreme "
+            "Court after prima facie observing that they were vague and "
+            "capable of being misused [1]. The Centre has told the Supreme "
+            "Court that it is reconsidering the regulations [3], [4].")
+    live_q = {x.qid: x for x in schema.load().questions}
+    r = score.score_answer(live_q["ugc-equity-2026-status"], real)
+    check("the measured real answer now passes", r.passed,
+          f"still missing {r.missing_entities} {r.missing_figures}")
+    r2 = score.score_answer(live_q["ugc-equity-stay"], real)
+    check("and so does the two-part version", r2.passed,
+          f"still missing {r2.missing_entities} {r2.missing_phrases}")
+
     print("\n=== 9. The shipped draft set ===")
     live = schema.load()
     check("the committed set loads", len(live.questions) >= 10,
@@ -269,7 +299,24 @@ def main() -> int:
     check("the package exposes what a caller needs",
           all(hasattr(evalset, n) for n in
               ("load", "fingerprint", "comparable", "score_answer",
-               "aggregate")))
+               "aggregate", "satisfied")))
+
+    # Any expectation changed after seeing a failure must be declared. That is
+    # the pattern the fingerprint mechanism exists to catch, and it is only
+    # acceptable at all because nothing has been ratified or measured yet.
+    raw = json.loads(schema.DEFAULT_PATH.read_text(encoding="utf-8"))
+    amendments = raw.get("amendments") or []
+    check("post-hoc expectation changes are disclosed", bool(amendments),
+          "an expectation edited after a failure and not recorded is how a "
+          "set stops meaning anything")
+    check("each amendment says which questions it touched",
+          all(a.get("questions_touched") for a in amendments))
+    check("each amendment says why and why it was permissible",
+          all(a.get("why") and a.get("disclosed_because")
+              for a in amendments))
+    check("the file-level note points at the amendments",
+          "amendments" in raw.get("note", ""),
+          "a reader must not have to find them by accident")
 
     return summary()
 

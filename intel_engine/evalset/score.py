@@ -54,6 +54,34 @@ def figure_present(wanted: float, answer: str) -> bool:
     return False
 
 
+# Separates alternative surface forms of the SAME expectation.
+ALTERNATIVE = "|"
+
+
+def satisfied(expectation: str, answer_lower: str) -> bool:
+    """Is this expectation met, allowing for alternative names?
+
+    `"University Grants Commission|UGC"` is met by either. An organisation
+    genuinely has more than one name, and the gazetteer already encodes that
+    idea as an alias table; requiring one arbitrary surface form measures
+    phrasing, not substance.
+
+    Measured need: asked about the UGC equity regulations, the system answered
+    "The UGC (Promotion of Equity in Higher Education Institutions)
+    Regulations, 2026, have been kept in abeyance by the Supreme Court... The
+    Centre has told the Supreme Court that it is reconsidering" — correct, with
+    three citations — and was scored a miss for not spelling out "University
+    Grants Commission". The question was wrong, not the answer.
+
+    USE THIS FOR THE SAME THING UNDER DIFFERENT NAMES, never to broaden an
+    expectation until something matches. Alternatives make a question easier to
+    pass, so each one is a claim that both forms are equally correct, and
+    ratification should check that claim rather than wave it through.
+    """
+    forms = [f.strip().lower() for f in expectation.split(ALTERNATIVE)]
+    return any(f and f in answer_lower for f in forms)
+
+
 def looks_like_refusal(answer: str) -> bool:
     low = (answer or "").strip().lower()
     if not low:
@@ -127,11 +155,11 @@ def score_answer(question: Question, answer: str, *,
 
     low = answer.lower()
     missing_entities = [e for e in question.expect_entities
-                        if e.strip().lower() not in low]
+                        if not satisfied(e, low)]
     missing_figures = [f for f in question.expect_figures
                        if not figure_present(f, answer)]
     missing_phrases = [p for p in question.expect_phrases
-                       if p.strip().lower() not in low]
+                       if not satisfied(p, low)]
 
     missing = bool(missing_entities or missing_figures or missing_phrases)
     passed = not missing
