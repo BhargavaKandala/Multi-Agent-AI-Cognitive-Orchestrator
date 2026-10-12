@@ -305,6 +305,64 @@ def main() -> int:
     check("and so does the two-part version", r2.passed,
           f"still missing {r2.missing_entities} {r2.missing_phrases}")
 
+    print("\n=== 8c. Attributing a failure: retrieval or the prompt? ===")
+    from evalset import diagnose                                # noqa: E402
+
+    # These two causes have opposite fixes, so the attribution has to be right.
+    # Two ad-hoc probes got it wrong before this logic existed, reaching
+    # opposite conclusions about the same question.
+    v, why = diagnose.verdict_for(1, top_k=6, passed=False)
+    check("retrieved and failed is attributed to the prompt", v == "prompt")
+    check("and the rank is stated as the evidence", "#1" in why)
+
+    v, _ = diagnose.verdict_for(38, top_k=6, passed=False)
+    check("ranked outside top_k is attributed to retrieval", v == "retrieval",
+          "the model was never shown the passage, so its refusal is not the "
+          "thing to fix")
+    v, _ = diagnose.verdict_for(None, top_k=6, passed=False)
+    check("never ranked is attributed to retrieval", v == "retrieval")
+
+    v, _ = diagnose.verdict_for(1, top_k=6, passed=True)
+    check("retrieved and passed is not a problem at all", v == "ok",
+          "an earlier version called this 'prompt' and asserted the model had "
+          "declined, for six questions that answered correctly")
+
+    v, why = diagnose.verdict_for(1, top_k=6, passed=None)
+    check("no recorded outcome is undetermined, not a failure",
+          v == "retrieval_ok" and "cannot be attributed" in why,
+          "assuming failure where the outcome is simply unknown invents a "
+          "defect")
+
+    check("the boundary of top_k counts as shown",
+          diagnose.verdict_for(6, top_k=6, passed=False)[0] == "prompt"
+          and diagnose.verdict_for(7, top_k=6, passed=False)[0] == "retrieval")
+
+    # A baseline scored on different questions must be refused, not used.
+    es_now = schema.load()
+    good, note = diagnose.load_outcomes(diagnose.DEFAULT_BASELINE, es_now)
+    check("the committed baseline is accepted for the current set",
+          bool(good) and "outcomes from" in note,
+          f"got: {note}")
+    stale = pathlib.Path(tempfile.mkdtemp()) / "stale.json"
+    stale.write_text(json.dumps({
+        "evalset_fingerprint": "sha256:deadbeefdeadbeefdeadbeef",
+        "results": [{"qid": "1", "passed": True}]}), encoding="utf-8")
+    out, note = diagnose.load_outcomes(stale, es_now)
+    check("a baseline from a different question set is refused",
+          not out and "not usable" in note,
+          "attributing causes using outcomes from other questions is worse "
+          "than attributing nothing")
+    missing, note = diagnose.load_outcomes(
+        pathlib.Path(tempfile.mkdtemp()) / "none.json", es_now)
+    check("a missing baseline degrades to unknown, not to failure",
+          not missing and "unknown" in note)
+
+    check("every answerable question has registered supporting text",
+          all(q.qid in diagnose.SUPPORT_TEXT
+              for q in es_now.questions if not q.must_refuse),
+          "an unregistered question is reported undiagnosable rather than "
+          "guessed at, but the set should not ship with gaps")
+
     print("\n=== 9. The shipped draft set ===")
     live = schema.load()
     check("the committed set loads", len(live.questions) >= 10,

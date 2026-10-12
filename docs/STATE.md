@@ -510,6 +510,15 @@ venv\Scripts\python.exe -m evalset.run --check      # validate, call nothing
 venv\Scripts\python.exe -m evalset.run --out before.json
 ```
 
+**The four safe misses are now attributed** (`python -m evalset.diagnose
+--failed-only`): three are the refusal prompt, one is retrieval. In the
+starkest case the supporting passage ranked **#1** and the model still
+declined. The retrieval case sits at rank 38 against `top_k=6` and gets worse
+as `alpha` moves toward keyword matching, so it is not a re-weighting problem.
+Neither is being tuned before ratification — picking `alpha`, `top_k` or a
+refusal instruction by how it scores on an unratified set is overfitting to
+the measurement.
+
 Its first run already paid for itself: it showed the system declining a question
 the corpus could answer, which led to the chunker defect below. That is what the
 set is for — the alternative was continuing to attribute refusals to a thin

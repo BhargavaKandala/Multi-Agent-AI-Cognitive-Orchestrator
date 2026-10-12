@@ -77,6 +77,58 @@ Future work attaches at these seams and nowhere else.
 ## 7. Change Log
 Every structural edit is recorded here. Newest first.
 
+### 2026-10-12 (last) · Attributing the four safe misses
+
+The baseline said the system over-refuses on four of ten answerable questions.
+It did not say why, and the two candidate causes have **opposite** fixes:
+retrieval never reaching the passage (safe to work on) versus the model being
+shown it and declining (not safe to work on — loosening a refusal instruction
+is the change most likely to trade the baseline's 0 fabrications away).
+
+`evalset/diagnose.py` settles it by locating the passage that supports each
+question and asking where THAT passage ranks, at the production `top_k=6` and
+`alpha=0.7`. Verdict:
+
+| question | rank of support | cause |
+|---|---|---|
+| `ugc-equity-purpose` | #2 | prompt |
+| `three-language-class-six` | #1 | prompt |
+| `nep-2020-focus` | #2 | prompt |
+| `pm-poshan-expansion` | #38 | retrieval |
+
+**Three of four are the prompt, not retrieval** — in one case the supporting
+passage ranked **first** and the model still declined. So retrieval is largely
+doing its job and the refusal instruction is the dominant cause, which is
+precisely the thing that must wait for ratification.
+
+The fourth is a real retrieval miss and not fixable by re-weighting: the
+passage sits at rank 38 against a `top_k` of 6, and lowering `alpha` toward
+keyword matching makes it **worse** (38 → 84), because the question's wording
+overlaps poorly with the passage that answers it. Recorded rather than tuned:
+choosing `alpha` or `top_k` by how they score on an unratified set is the same
+overfitting as tuning the prompt.
+
+**I reached the wrong answer twice before this tool existed, and both mistakes
+are recorded in its docstring because they are easy to repeat.** The first
+probe searched the retrieved passages for the expected ANSWER terms — but a
+question about Class VI and the three-language policy expects "Supreme Court"
+in the answer, and those words need not appear in the passage supporting it.
+That probe reported a retrieval failure for a passage actually ranked #1. The
+second matched on `chunk_id`, which ranked results do not carry (it is
+`chunk_uid`), so it compared against None and reported that nothing ranked at
+all — including when the entire index was requested, which should itself have
+been the signal that the probe was broken rather than retrieval.
+
+The tool then had the same class of defect: it labelled a question "prompt"
+whenever the support was retrieved, without knowing the outcome, and so
+asserted "the model declined anyway" for six questions that had answered
+correctly. It now reads per-question outcomes from the committed baseline and
+refuses a baseline whose fingerprint does not match the current questions —
+attribution built on outcomes from other questions is worse than none. An
+unknown outcome reports as undetermined rather than as a failure. The
+attribution logic is a pure function so it can be tested without a database,
+an index or a model, which is what made the earlier probes so hard to check.
+
 ### 2026-10-12 (later still) · The first evaluation baseline
 
 All 14 questions, over the rebuilt index. **The result supports the project's
