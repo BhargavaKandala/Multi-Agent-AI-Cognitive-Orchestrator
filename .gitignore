@@ -45,8 +45,29 @@ desktop.ini
 *.log
 briefs/
 
-# Local knowledge store (the accumulating dataset — machine-local, not committed)
-intel_engine/data/
+# Local knowledge store (the accumulating dataset — machine-local, not committed).
+#
+# NOTE the trailing `/*` rather than `/`. Ignoring the DIRECTORY stops git
+# descending into it at all, and a later negation can never re-include
+# anything inside. Ignoring its CONTENTS leaves negation working.
+intel_engine/data/*
+
+# Two exceptions, because these are hand-authored SOURCE that happens to live
+# beside the local store, not accumulated data:
+#
+#   evalset_v1.json       the frozen evaluation set. Its entire purpose is to
+#                         be fixed and comparable over time, which is
+#                         impossible if it exists only on one machine — and
+#                         its fingerprint means nothing if the file can differ
+#                         between checkouts.
+#   eval_baseline_v1.json the measured baseline every future run is compared
+#                         against, carrying the fingerprint that makes the
+#                         comparison legitimate.
+#
+# Both were silently uncommitted for several commits: the tests load the set
+# and passed only because the file happened to exist locally.
+!intel_engine/data/evalset_v1.json
+!intel_engine/data/eval_baseline_v1.json
 *.db
 
 # Personal working notes — kept alongside the project on disk, deliberately

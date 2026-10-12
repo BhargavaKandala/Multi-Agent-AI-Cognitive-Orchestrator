@@ -515,6 +515,32 @@ def main() -> int:
           "amendments" in raw.get("note", ""),
           "a reader must not have to find them by accident")
 
+    # THE SET MUST BE IN VERSION CONTROL. It was not, for several commits:
+    # `intel_engine/data/` was ignored wholesale as "the local knowledge
+    # store", and the evaluation set happens to live there. A frozen set that
+    # exists on one machine is not frozen — its fingerprint cannot mean
+    # anything if the file may differ between checkouts — and these very tests
+    # passed only because the file happened to be present locally.
+    import subprocess                                          # noqa: E402
+    repo = schema.DEFAULT_PATH.parent.parent.parent
+    for path in (schema.DEFAULT_PATH,
+                 schema.DEFAULT_PATH.parent / "eval_baseline_v1.json"):
+        try:
+            out = subprocess.run(
+                ["git", "ls-files", "--error-unmatch", str(path)],
+                cwd=repo, capture_output=True, text=True, timeout=30)
+            tracked = out.returncode == 0
+        except (OSError, subprocess.SubprocessError):
+            tracked = None          # no git available; not a failure
+        if tracked is None:
+            check(f"git unavailable, cannot verify {path.name} is tracked",
+                  True)
+        else:
+            check(f"{path.name} is tracked by git", tracked,
+                  "an evaluation artefact that is not committed cannot be a "
+                  "fixed reference, and these tests would fail on a fresh "
+                  "clone")
+
     return summary()
 
 

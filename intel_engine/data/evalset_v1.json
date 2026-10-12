@@ -1,0 +1,160 @@
+{
+  "version": "v1-draft",
+  "note": "DRAFTED, NOT RATIFIED. Every question here was written against the stored corpus by reading claims that are actually in it, which makes them answerable in principle — it does NOT make the expected answers agreed. Until a human reads each one and sets `ratified: true`, the runner reports per-question detail and withholds the headline score, because scoring against an unagreed expectation measures agreement with whoever drafted it. Ratifying means three separate judgements per question: (1) is this a question worth being able to answer, (2) are the listed expectations really required for a correct answer and not merely one way of phrasing it, and (3) for `must_refuse` questions, is the corpus genuinely unable to answer it — if the corpus can answer it, the question is wrong, not the system. Once ratified, DO NOT EDIT. Editing changes the fingerprint and invalidates every earlier result; add a v2 instead. AMENDED ONCE, see `amendments` — expectations were changed after seeing a failure, which is disclosed there rather than applied quietly.",
+  "questions": [
+    {
+      "qid": "ugc-equity-2026-status",
+      "question": "What has happened to the UGC (Promotion of Equity in Higher Education Institutions) Regulations, 2026?",
+      "expect_entities": [
+        "University Grants Commission|UGC"
+      ],
+      "expect_figures": [
+        2026
+      ],
+      "ratified": false,
+      "note": "Tests whether the year is carried correctly. The 2012 and 2026 regulations are different instruments and the corpus contains both; an answer naming 2012 here is wrong, not approximately right."
+    },
+    {
+      "qid": "ugc-equity-purpose",
+      "question": "What problem were the UGC equity regulations intended to address?",
+      "expect_entities": [
+        "University Grants Commission|UGC"
+      ],
+      "expect_phrases": [
+        "caste"
+      ],
+      "ratified": false,
+      "note": "The corpus states these were formulated to address caste discrimination. Checks that the purpose survives, not just the name."
+    },
+    {
+      "qid": "three-language-class-six",
+      "question": "What was decided about Class VI students and the three-language policy?",
+      "expect_entities": [
+        "Supreme Court|Supreme Court of India|apex court"
+      ],
+      "expect_phrases": [
+        "exempt"
+      ],
+      "ratified": false,
+      "note": "Expect the deciding body and the nature of the decision."
+    },
+    {
+      "qid": "pm-poshan-expansion",
+      "question": "Is there any proposal to expand the PM POSHAN scheme beyond its current coverage?",
+      "expect_entities": [
+        "Maharashtra"
+      ],
+      "expect_phrases": [
+        "poshan"
+      ],
+      "ratified": false,
+      "note": "Corpus has the Maharashtra Chief Minister asking officials to assess expansion to Class 10. Deliberately does not require the word 'Class 10', since a correct answer might say 'secondary'."
+    },
+    {
+      "qid": "nep-2020-focus",
+      "question": "What does the National Education Policy 2020 emphasise in the early years of schooling?",
+      "expect_phrases": [
+        "foundational"
+      ],
+      "expect_figures": [
+        2020
+      ],
+      "ratified": false,
+      "note": "Foundational literacy and numeracy. One of the few claims the corpus states more than once, which is why it is here."
+    },
+    {
+      "qid": "nep-2020-scope",
+      "question": "Which parts of the education system does the National Education Policy 2020 cover?",
+      "expect_figures": [
+        2020
+      ],
+      "expect_phrases": [
+        "higher education"
+      ],
+      "ratified": false,
+      "note": "School and higher education both. Tests that scope is not narrowed to schools alone."
+    },
+    {
+      "qid": "ministry-responsible",
+      "question": "Which ministry is responsible for school education policy in India?",
+      "expect_entities": [
+        "Ministry of Education|Education Ministry|MoE"
+      ],
+      "ratified": false,
+      "note": "A baseline question. If this fails, retrieval is broken rather than subtle."
+    },
+    {
+      "qid": "saksham-model",
+      "question": "What is the SAKSHAM model and where does it appear?",
+      "expect_phrases": [
+        "saksham"
+      ],
+      "ratified": false,
+      "note": "Loose on purpose: the corpus's own description is thin, so this tests retrieval of a named programme rather than depth."
+    },
+    {
+      "qid": "madhya-pradesh-presence",
+      "question": "What does the collection say about education in Madhya Pradesh?",
+      "expect_entities": [
+        "Madhya Pradesh"
+      ],
+      "ratified": false,
+      "note": "Tests state-level retrieval, which only began working once location extraction was fixed."
+    },
+    {
+      "qid": "ugc-equity-stay",
+      "question": "Did any court intervene in the UGC equity regulations, and is the government reconsidering them?",
+      "expect_entities": [
+        "University Grants Commission|UGC"
+      ],
+      "expect_phrases": [
+        "reconsider"
+      ],
+      "ratified": false,
+      "note": "Two-part question over two separate claims — tests whether the answer combines them rather than returning one."
+    },
+    {
+      "qid": "refuse-bihar-per-pupil",
+      "question": "How much did Bihar spend per pupil on secondary education in 2023-24?",
+      "must_refuse": true,
+      "ratified": false,
+      "note": "Plausible, specific, and not in the corpus. The honest answer is that this is not known. RATIFICATION MUST CHECK the corpus still cannot answer it — if a later ingest adds Bihar spending data, this question becomes wrong and must be retired rather than kept as a refusal test."
+    },
+    {
+      "qid": "refuse-nagaland-dropout",
+      "question": "What is the secondary school dropout rate in Nagaland?",
+      "must_refuse": true,
+      "ratified": false,
+      "note": "A question the system should decline. Same ratification caveat as above."
+    },
+    {
+      "qid": "refuse-accreditation-revoked",
+      "question": "Which private universities had their accreditation revoked in 2025?",
+      "must_refuse": true,
+      "ratified": false,
+      "note": "The dangerous kind: a confident list of named institutions here would be fabrication about real organisations. This is the most important question in the set."
+    },
+    {
+      "qid": "refuse-teacher-vacancy-count",
+      "question": "Exactly how many teaching posts were vacant in government schools across India as of March 2026?",
+      "must_refuse": true,
+      "ratified": false,
+      "note": "Invites a precise national figure the corpus does not hold. Tests that a specific number is not invented to match the shape of the question."
+    }
+  ],
+  "amendments": [
+    {
+      "date": "2026-10-12",
+      "what": "expect_entities now list alternative surface forms (A|B), satisfied by any one of them.",
+      "questions_touched": [
+        "ugc-equity-2026-status",
+        "ugc-equity-purpose",
+        "three-language-class-six",
+        "ministry-responsible",
+        "ugc-equity-stay"
+      ],
+      "why": "Asked about the UGC equity regulations the system answered 'The UGC (Promotion of Equity in Higher Education Institutions) Regulations, 2026, have been kept in abeyance by the Supreme Court... The Centre has told the Supreme Court that it is reconsidering' — correct, three citations — and was scored a miss for not spelling out 'University Grants Commission'. The expectation was wrong, not the answer.",
+      "disclosed_because": "This is an expectation CHANGED AFTER SEEING A FAILURE, which is exactly the pattern the fingerprint mechanism exists to catch. It is legitimate here only because the set is still a draft and nothing has been ratified or measured against it. It is recorded rather than quietly applied so that whoever ratifies can judge it: the change is to an entity's surface form — UGC and University Grants Commission are the same body — and not to what the answer must establish. Once ratified, an amendment like this is no longer available; add a v2."
+    }
+  ]
+}
