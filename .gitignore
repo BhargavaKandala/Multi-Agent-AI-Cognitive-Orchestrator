@@ -79,3 +79,10 @@ My_Learning_Q/
 # authoritative record of what was exported, with the quality floor and
 # a content hash, so the files themselves are reproducible output.
 datasets/
+
+# Knowledge-graph build output (graphify). Derived from the tracked source and
+# fully regenerable with `/graphify`, so it is not history: graph.json is large,
+# changes on every build, and would bury real diffs. GRAPH_REPORT.md is the one
+# part worth sharing — commit it deliberately with `git add -f` if you want it
+# reviewed, rather than carrying the whole build directory.
+graphify-out/

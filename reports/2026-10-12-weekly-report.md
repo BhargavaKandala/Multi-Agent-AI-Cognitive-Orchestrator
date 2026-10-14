@@ -99,14 +99,14 @@ trust in every other answer.
 Each of these was silent — the system kept running and produced believable
 output while being wrong.
 
-| Problem | Why it mattered |
-|---|---|
-| A quarter of the collection was off-topic | There was a relevance check on live research but **none** on the collection path, so a cryo-electron-microscopy paper, Jakarta housing policy and Scotland's drug deaths were all stored and analysed into "facts" — and would have been exported as training data. Now filtered: 17 of 66 documents rejected, every one genuinely off-topic. |
-| Text passages were being cut mid-word | Passages beginning *"...tion of questions to be determined"* still matched on keywords, so they **ranked first**, and the AI was handed text that read as gibberish and refused to answer. 39 of 138 passages (28%) were affected. Now zero. |
-| Two years treated as nearly-equal numbers | "UGC Regulations **2012**" and "UGC Regulations **2026**" were reported as *agreeing with each other*, because the gap is 0.69% and the tolerance was 2%. They are different regulations. A year is a label, not a measurement. |
-| Cross-checking counted one document as two sources | It quietly downgraded genuine two-source agreement to "single source". |
-| A dropped question looked like an improvement | A momentary AI error meant one question could not be asked. The score was reported as 0.77 over 13 questions against the previous 0.71 over 14 — reading as a five-point gain when it was a missing question. Now a run that does not cover every question refuses to report a score at all. |
-| The test questions were never actually saved to the repository | The folder they live in was excluded from version control, so the "fixed" question set existed only on this one laptop — which defeats the point of fixing it. |
+| Problem | Why it mattered | Fixed in |
+|---|---|---|
+| A quarter of the collection was off-topic | There was a relevance check on live research but **none** on the collection path, so a cryo-electron-microscopy paper, Jakarta housing policy and Scotland's drug deaths were all stored and analysed into "facts" — and would have been exported as training data. Now filtered: 17 of 66 documents rejected, every one genuinely off-topic. | `domain.py`, `ingest.py`, `dataset/quality.py` |
+| Text passages were being cut mid-word | Passages beginning *"...tion of questions to be determined"* still matched on keywords, so they **ranked first**, and the AI was handed text that read as gibberish and refused to answer. 39 of 138 passages (28%) were affected. Now zero. | `retrieval/chunker.py`, `index_corpus.py` (`--reindex`) |
+| Two years treated as nearly-equal numbers | "UGC Regulations **2012**" and "UGC Regulations **2026**" were reported as *agreeing with each other*, because the gap is 0.69% and the tolerance was 2%. They are different regulations. A year is a label, not a measurement. | `intelligence/semantic.py`, `evalset/score.py` |
+| Cross-checking counted one document as two sources | It quietly downgraded genuine two-source agreement to "single source". | `intelligence/corroborate.py` |
+| A dropped question looked like an improvement | A momentary AI error meant one question could not be asked. The score was reported as 0.77 over 13 questions against the previous 0.71 over 14 — reading as a five-point gain when it was a missing question. Now a run that does not cover every question refuses to report a score at all. | `evalset/score.py`, `evalset/freeze.py` |
+| The test questions were never actually saved to the repository | The folder they live in was excluded from version control, so the "fixed" question set existed only on this one laptop — which defeats the point of fixing it. | `.gitignore`, guarded by `tests/test_sprint12_evalset.py` |
 
 ## 6. What does not work, stated plainly
 
@@ -130,7 +130,7 @@ not adjusted yet — loosening a refusal rule is the single change most likely t
 turn those four cautious misses into four invented answers, and the zero above
 is what would be risked.
 
-**Training has never happened.** No part of this system learns. The models are
+**Training has never happened.** The harness is `finetune/`, and `engine.py` is where every model is pinned to the processor (`num_gpu 0`) because this machine's GPU runner crashes — the same constraint that makes training impossible here. No part of this system learns. The models are
 fixed files on disk, and every improvement so far has been to the code around
 them.
 
