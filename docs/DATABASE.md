@@ -5,6 +5,20 @@
 Run `docker compose up -d` then `python -m alembic upgrade head` from
 `intel_engine/`.
 
+> **Counting tables.** `\dt` in psql shows **20** base tables, not 18, and
+> `information_schema.tables` reports **22**. The difference is not schema
+> drift:
+>
+> | | |
+> |---|---|
+> | 18 | project tables, declared in `storage/models.py` |
+> | +1 | `alembic_version` — Alembic's own migration bookkeeping |
+> | +1 | `spatial_ref_sys` — PostGIS coordinate-system reference data |
+> | +2 | `geometry_columns`, `geography_columns` — PostGIS **views**, which `information_schema.tables` includes |
+>
+> 18 is the number that means something: it is what this project defines. The
+> other four arrive with Alembic and the PostGIS extension.
+
 ---
 
 ## Evidence layer
