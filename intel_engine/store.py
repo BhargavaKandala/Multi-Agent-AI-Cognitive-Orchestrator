@@ -1,7 +1,7 @@
 """LEGACY (v1) local knowledge store — SQLite. NOT the current datastore.
 
 **Do not write new code against this module.** The live datastore is
-PostgreSQL, reached through the `storage/` package (19 tables, Alembic
+PostgreSQL, reached through the `storage/` package (18 tables, Alembic
 migrations `0001`-`0009`). This file is retained for exactly two reasons:
 
   1. `storage/migrate_sqlite.py` reads it to move a v1 database into v2;

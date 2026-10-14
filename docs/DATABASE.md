@@ -1,6 +1,6 @@
 # Database Schema
 
-**PostgreSQL 16 + PostGIS 3.4** · 19 tables · Alembic migrations `0001` → `0009`
+**PostgreSQL 16 + PostGIS 3.4** · 18 tables · Alembic migrations `0001` → `0009`
 
 Run `docker compose up -d` then `python -m alembic upgrade head` from
 `intel_engine/`.

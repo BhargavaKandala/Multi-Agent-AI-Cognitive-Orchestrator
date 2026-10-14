@@ -95,7 +95,7 @@ It runs detached (`-d`) because a database is a *service*: it should sit quietly
 waiting, not occupy a terminal window.
 
 **What database is it?**
-**PostgreSQL 16** with the **PostGIS 3.4** extension — 19 tables covering
+**PostgreSQL 16** with the **PostGIS 3.4** extension — 18 tables covering
 documents, claims, entities, relationships, decisions, retrieval records and
 text chunks.
 

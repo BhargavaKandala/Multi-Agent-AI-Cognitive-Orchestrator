@@ -28,7 +28,7 @@ judgement — all three documented in `docs/STATE.md`. Branch
 
 | What | Where it stands |
 |---|---|
-| Storage | PostgreSQL 16 + PostGIS, 19 tables, 9 migrations |
+| Storage | PostgreSQL 16 + PostGIS, 18 tables, 9 migrations |
 | Sources | News, government portals, government PDF reports, research papers |
 | Knowledge | 80 documents · **351 structured claims** · 160 organisations and people |
 | Search | Keyword **and** meaning-based, over 139 indexed text chunks |
@@ -90,25 +90,6 @@ messy question, reading an article, pulling out facts, and writing the answer.
 Cheap work always happens before expensive work. Properly reading one article
 costs about 150 seconds on this machine. Deciding whether it is worth reading
 costs about 2.5 seconds. So the cheap filters run first.
-
----
-
-## Three ways to ask it something
-
-This matters because they cost very different amounts of time.
-
-```
-POST /api/run        Fetches the web, reads new articles properly,
-                     extracts facts, stores them.          ~8 minutes
-
-POST /api/research   Five agents work over what is already stored:
-                     plan → research → analyse → verify → answer.   ~45-90 seconds
-
-POST /api/ask        One question, answered from the archive.   ~40-60 seconds
-```
-
-Only `/api/run` goes to the internet. The other two read what the system has
-already collected — which is the point of building an archive at all.
 
 ---
 
@@ -176,30 +157,208 @@ venv\Scripts\python.exe -m index_corpus --limit 50    # make them searchable
 
 ---
 
+## Architecture
+
+Four request paths share one storage layer. The boxes are grouped by **stage**;
+the **colour** is the thing to read:
+
+- **grey** — no AI model is involved. Fixed rules, same answer every time.
+- **amber** — an AI model is called here.
+- **green** — storage.
+
+Note how much of the pipeline is grey. Every decision that must be repeatable —
+is this the same organisation, do two sources really agree, is this a
+contradiction, is this answer any good, where on a map does this belong — is
+fixed code, and only four things ask a model at all.
+
+```mermaid
+flowchart TD
+    subgraph EXT["External sources"]
+        NEWS["News APIs"]
+        GOV["Government portals"]
+        PDF["Government PDF reports"]
+        PAP["Research papers"]
+    end
+
+    subgraph COLLECT["1 · Collection"]
+        CONN["connectors/<br/>one file per source type"]
+        ING["ingest.py<br/>admission control"]
+        DOM["domain.py<br/>topical gate"]
+    end
+
+    subgraph INDEX["2 · Indexing"]
+        CHUNK["retrieval/chunker.py<br/>split on sentences"]
+        EMB["retrieval/embed.py<br/>nomic-embed"]
+    end
+
+    subgraph UNDERSTAND["3 · Live research path (/api/run)"]
+        PLAN["query_planner.py"]
+        REL["relevance.py<br/>no AI"]
+        DEC["decision/<br/>what deserves deep reading"]
+        ENG["engine.py<br/>read + critique"]
+        VIS["vision.py<br/>read the lead image"]
+        EXT2["intelligence/extract.py<br/>facts as structured JSON"]
+    end
+
+    subgraph DETERM["4 · Judgement"]
+        NORM["intelligence/normalise.py<br/>are two names the same body"]
+        CORR["intelligence/corroborate.py<br/>support + contradictions"]
+        GEO["geo/gazetteer.py<br/>real coordinates, not guesses"]
+        SCORE["agents/scoring.py<br/>grade every run"]
+    end
+
+    subgraph ANSWER["5 · Answering"]
+        SEARCH["retrieval/search.py<br/>keyword + meaning"]
+        RAG["retrieval/rag.py<br/>cite, then validate the citations"]
+        AG["agents/graph.py<br/>plan / research / analyse / verify / write"]
+    end
+
+    subgraph MEASURE["6 · Measurement"]
+        EVAL["evalset/<br/>14 frozen questions, checksum-locked"]
+        DS["dataset/<br/>versioned training export"]
+        FT["finetune/<br/>harness, never run"]
+    end
+
+    DB[("storage/<br/>PostgreSQL + PostGIS<br/>18 tables · migrations 0001-0009")]
+    API["api.py<br/>the only way in"]
+
+    NEWS --> CONN
+    GOV --> CONN
+    PDF --> CONN
+    PAP --> CONN
+    CONN --> ING --> DOM --> DB
+    DB --> CHUNK --> EMB --> DB
+
+    API --> PLAN --> REL --> DEC --> ENG
+    VIS --> ENG
+    ENG --> EXT2 --> NORM --> DB
+    DB --> CORR
+    DB --> GEO
+    AG --> SCORE
+
+    API --> SEARCH
+    DB --> SEARCH --> RAG --> API
+    API --> AG --> DB
+
+    DB --> EVAL
+    DB --> DS --> FT
+
+    classDef nomodel fill:#eef1f5,stroke:#59606d,color:#14171c
+    classDef model fill:#fff4e6,stroke:#b4690e,color:#14171c
+    classDef store fill:#e8f0ea,stroke:#3d6b4a,color:#14171c
+    class CONN,ING,DOM,REL,NORM,CORR,GEO,SCORE,EVAL,DS,FT nomodel
+    class ENG,VIS,EXT2,PLAN,RAG,AG model
+    class DB store
+```
+
+### Why that split is the whole design
+
+An archive whose idea of *"these two spellings are the same organisation"*
+changes between runs is not an archive — it is a pile of guesses. So identity
+matching, counting how many sources back a claim, spotting contradictions,
+grading answers, and placing things on a map are all **fixed rules**. Only four
+things ask a model: understanding a messy question, reading an article,
+extracting facts, and writing prose.
+
+Cheap work runs before expensive work, measured: properly reading one article
+costs ~76 seconds on this machine, deciding whether it is worth reading costs
+~2.5 seconds.
+
+### The four request paths
+
+```mermaid
+flowchart LR
+    Q["a question"] --> ASK["POST /api/ask<br/>30-110s"]
+    Q --> RES["POST /api/research<br/>45-90s"]
+    Q --> RUN["POST /api/run<br/>~8 min"]
+    CLI["command line"] --> ING2["ingest + index + analyse<br/>minutes to hours"]
+
+    ASK --> S1["searches what is stored<br/>one answer, with citations"]
+    RES --> S2["five agents over what is stored<br/>graded, revised if it helps"]
+    RUN --> S3["fetches the live web<br/>reads new articles, stores facts"]
+    ING2 --> S4["grows the archive<br/>no AI in collection"]
+```
+
+| Path | Reads the web? | Typical time | Use it for |
+|---|---|---|---|
+| `POST /api/ask` | no | 30–110 s | one question against the archive |
+| `POST /api/research` | no | 45–90 s | a question needing several angles |
+| `POST /api/run` | **yes** | ~8 min | pulling in and reading fresh material |
+| `ingest` / `index_corpus` / `analyse_corpus` | yes (fetch only) | minutes+ | growing the archive in bulk |
+
+### How a fact gets from a web page to an answer
+
+```mermaid
+sequenceDiagram
+    participant S as Source
+    participant I as ingest.py
+    participant D as domain.py
+    participant X as extract.py
+    participant N as normalise.py
+    participant DB as PostgreSQL
+    participant R as rag.py
+
+    S->>I: raw page
+    I->>I: url? title? long enough? prose?
+    I->>D: is this actually about the domain?
+    D-->>I: 17 of 66 rejected as off-topic
+    I->>DB: store document + source + tier
+    DB->>X: analyse_corpus
+    X->>X: model emits structured JSON
+    X->>N: "Univ. Grants Commission" = "UGC"?
+    N->>DB: store fact, linked to its document
+    DB->>R: question asked
+    R->>R: rank passages, build context
+    R->>R: validate every citation number
+    R-->>S: answer, or "NOT_IN_CORPUS"
+```
+
+The last two steps are the ones that matter. A citation number the model
+invented is **caught and reported**, not rendered as though it resolved; and
+when the archive does not support an answer, saying so is a successful outcome.
+
+---
+
 ## Project layout
 
 ```
 intel_engine/
   api.py              the only way into the engine; all requests pass through here
-  domain.py           the subject being monitored — change it here and nowhere else
+  domain.py           the subject being monitored, AND the topical gate — change
+                      the subject here and nowhere else
+  engine.py           reads and analyses one article, with a critic checking it;
+                      also where every model is pinned to the CPU
   query_planner.py    turns a messy question into search terms
   pipeline.py         fetches news
   relevance.py        scores how on-topic a document is — fixed rules, no AI
-  engine.py           reads and analyses one article, with a critic checking it
   vision.py           reads the picture at the top of an article
+
   ingest.py           collects documents in bulk (uses no AI)
-  index_corpus.py     splits documents up and makes them searchable
+  index_corpus.py     splits documents up and makes them searchable; --reindex
+                      rebuilds after a chunker change
+  analyse_corpus.py   turns already-stored documents into facts
+  corroborate_semantic.py  embeds facts, sweeps the similarity floor
   scheduler.py        runs collection on a timer (off by default)
 
   connectors/         one file per kind of source, all sharing one interface
   decision/           decides which documents deserve expensive reading
   intelligence/       pulls out facts, tidies names, stores them, checks support
   retrieval/          splits text, makes embeddings, searches, answers with citations
-  agents/             the five specialised agents and the graph that runs them
-  storage/            the only place that writes SQL
-  migrations/         versioned database changes (0001 → 0006)
-  tests/              five test suites, 293 checks
+  agents/             the five specialised agents, the graph that runs them,
+                      deterministic grading and bounded revision
+  geo/                gazetteer lookup and coordinate backfill
+  analytics/          the read-only queries behind the dashboard charts
+  evalset/            the 14 frozen questions, the scorer, and the two tools
+                      that explain a failure (diagnose, review)
+  dataset/            versioned training export with a declared quality floor
+  finetune/           the fine-tuning harness — built, tested, never run
+  storage/            the only place that writes SQL; engine() is the single seam
+  migrations/         versioned database changes (0001 → 0009)
+  tests/              eleven suites, 806 checks, none of which call a model
   static/             the dashboard (no build step, no dependencies)
+
+  store.py            LEGACY v1 SQLite store — kept only for the v1→v2 migration
+  backfill_sources.py one-off, already run; kept as a record
 
 models/               model definitions, all pinned to the processor
 docs/                 reference documentation
@@ -240,6 +399,20 @@ to say that day.
 ---
 
 ## What works and what doesn't
+
+### Verified by running it
+
+Last full verification — every line below is actual output, not an estimate:
+
+| Check | Result |
+|---|---|
+| 11 test suites | **806 checks, 0 failures** |
+| Database | healthy, migrations at head |
+| Dashboard, `/docs`, `/api/health` | HTTP 200 |
+| All 23 GET routes | 200 (`/api/search` correctly 422 without its `q`) |
+| Ask a question it can answer | 3 valid citations, **0 invalid** |
+| Ask a question it cannot | refused |
+| Frozen evaluation set | 10/14 passed, **4/4 refusals correct, 0 fabrications, 0 wrong answers** |
 
 ### Works, and verified
 
