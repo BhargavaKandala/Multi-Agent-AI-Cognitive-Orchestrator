@@ -726,3 +726,36 @@ ul.list li { margin-bottom: 4px; font-size: var(--t-small); }
     transition-duration: .001ms !important; scroll-behavior: auto !important;
   }
 }
+
+/* ---------------------------------------------------------------------------
+   ASK — the one place a reader types a question against the stored archive.
+   Built from the existing tokens; no new colours, no new type sizes.
+   --------------------------------------------------------------------------- */
+.ask-form { display: flex; flex-direction: column; gap: var(--s2); }
+.ask-label {
+  font-size: var(--t-label); font-weight: 600; letter-spacing: .04em;
+  text-transform: uppercase; color: var(--ink-3);
+}
+.ask-input {
+  font-family: inherit; font-size: var(--t-prose); line-height: 1.5;
+  color: var(--ink); background: var(--paper);
+  border: 1px solid var(--line-strong); border-radius: var(--radius);
+  padding: var(--s3); resize: vertical; width: 100%;
+}
+.ask-input:focus-visible {
+  outline: 2px solid var(--accent); outline-offset: 1px;
+  border-color: var(--accent);
+}
+.ask-input::placeholder { color: var(--ink-4); }
+.ask-actions { display: flex; align-items: center; gap: var(--s3); }
+.ask-hint { font-size: var(--t-micro); color: var(--ink-4); }
+.ask-out { margin-top: var(--s4); }
+
+/* Citation list under an answer. Numbered, because the answer refers to the
+   numbers — an unordered list would break the reference. */
+.cites {
+  margin: var(--s3) 0 0; padding-left: 1.6em;
+  font-size: var(--t-small); color: var(--ink-2);
+}
+.cites li { margin-bottom: var(--s1); }
+.cites a { color: var(--accent-ink); }

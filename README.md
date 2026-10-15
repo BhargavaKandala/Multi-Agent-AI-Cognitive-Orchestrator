@@ -392,6 +392,19 @@ Sprint 9's count moves with the corpus — it asserts per exported example — s
 the total is not a constant. Worth knowing before reading a change in it as a
 regression.
 
+There is also one **frontend** suite, kept out of the 806 on purpose because it
+needs Node and the Python suites do not — a test count that silently depends on
+a toolchain some clones lack is a number that lies:
+
+```bash
+node tests/test_frontend_render.js     # 20 checks, from intel_engine/
+```
+
+It covers the three things in the dashboard that are easy to regress and
+invisible when they break: whether a refusal renders as a *result* rather than
+an error, whether a fabricated citation is surfaced, and whether an untrusted
+source title can inject markup.
+
 **No test calls an AI model.** Anything a model would decide is replaced with a
 fixed value, so a test never changes its verdict based on what a model happened
 to say that day.

@@ -250,7 +250,47 @@ const UI = (() => {
     return body;
   }
 
+  /* POST, with the same failure shape as `api`.
+     Kept separate rather than overloading `api` with an options bag, because
+     every GET in this dashboard is cacheable and idempotent and every POST is
+     not — the distinction is worth keeping visible at the call site.
+
+     The long default timeout is deliberate: answering a question on this
+     machine takes 30-110 seconds because the models are pinned to the CPU, and
+     a browser's default has no mercy for that. An AbortController gives the
+     caller a real error instead of a request that silently never settles. */
+  async function postJSON(path, payload, { timeoutMs = 240000 } = {}) {
+    const ctl = new AbortController();
+    const timer = setTimeout(() => ctl.abort(), timeoutMs);
+    try {
+      const res = await fetch(path, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(payload),
+        signal: ctl.signal,
+      });
+      let body = null;
+      try { body = await res.json(); } catch { /* non-JSON error page */ }
+      if (!res.ok) {
+        const detail = (body && body.detail) || `Request failed (${res.status})`;
+        throw new Error(typeof detail === "string" ? detail
+                                                  : JSON.stringify(detail));
+      }
+      return body;
+    } catch (err) {
+      if (err.name === "AbortError") {
+        throw new Error(
+          `No answer after ${Math.round(timeoutMs / 1000)}s. The models run on ` +
+          `the processor here, so the first question of the day is the slowest ` +
+          `— try once more before assuming something is broken.`);
+      }
+      throw err;
+    } finally {
+      clearTimeout(timer);
+    }
+  }
+
   return { esc, num, relTime, fmtDate, docType, typeBadge, tierBadge,
            pageHeader, panel, metric, metrics, empty, errorState, loading,
-           bars, sparkBars, docRow, docTable, md, api };
+           bars, sparkBars, docRow, docTable, md, api, postJSON };
 })();

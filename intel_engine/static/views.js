@@ -5,15 +5,129 @@
    never reach into each other; shared presentation lives in ui.js.
 
    DATA INTEGRITY RULE, enforced throughout: every number rendered here comes
-   from an API response. Features whose data does not exist yet (geography,
-   entities, embeddings, quality scores) render an empty state naming the sprint
-   that will fill them. Nothing is mocked to make a screen look complete.
+   from an API response. A feature whose data does not exist yet renders an
+   empty state naming the sprint that will fill it. Nothing is mocked to make a
+   screen look complete.
+
+   The corollary bit us: geography, entities and embeddings were all listed
+   here as "not yet" long after they shipped, and the Regions view went on
+   telling readers the data was not modelled while 135 locations had
+   coordinates. An empty state is a claim about the system, so it goes stale
+   like any other claim. When a sprint lands, delete its placeholder.
    =========================================================================== */
 
 const Views = (() => {
   const { esc, num, relTime, fmtDate, typeBadge, tierBadge, pageHeader, panel,
           metrics, empty, errorState, loading, bars, sparkBars, docTable, md,
-          api, docType } = UI;
+          api, postJSON, docType } = UI;
+
+  /* ======================================================================
+     ASK — one question, answered from what is already stored.
+
+     This view exists because the dashboard previously had no way to ask
+     anything of the ARCHIVE. Its only question box posted to /api/run, the
+     eight-minute path that goes out to the live web, so the two fast paths
+     (/api/ask, /api/research) were reachable only by API call — and the demo
+     guide told people to do something here that could not be done.
+
+     `refused: true` is rendered as a RESULT, not an error. That is the whole
+     argument of the project: when the archive cannot support an answer,
+     saying so is the correct outcome, and it should look like one on screen.
+     ====================================================================== */
+  const Ask = {
+    async render(el) {
+      el.innerHTML = pageHeader({
+        title: "Ask the archive",
+        sub: "Answered from stored documents only — nothing is fetched from the web. "
+           + "Every citation is checked against the passages actually retrieved.",
+      }) + panel({
+        body: `
+          <form id="ask-form" class="ask-form">
+            <label class="ask-label" for="ask-q">Question</label>
+            <textarea id="ask-q" class="ask-input" rows="3"
+              placeholder="What has happened to the UGC equity regulations?"></textarea>
+            <div class="ask-actions">
+              <button id="ask-go" class="btn" type="submit">Ask</button>
+              <span class="ask-hint">30&ndash;110s &mdash; the models run on the processor</span>
+            </div>
+          </form>
+          <div id="ask-out" class="ask-out"></div>`,
+      });
+
+      const form = document.getElementById("ask-form");
+      const out = document.getElementById("ask-out");
+      const box = document.getElementById("ask-q");
+      const go = document.getElementById("ask-go");
+
+      form.addEventListener("submit", async ev => {
+        ev.preventDefault();
+        const q = (box.value || "").trim();
+        if (!q) {
+          out.innerHTML = errorState({
+            title: "Nothing to ask",
+            body: "Type a question first.",
+          });
+          return;
+        }
+        go.disabled = true;
+        out.innerHTML = loading(3);
+        const started = Date.now();
+        try {
+          const r = await postJSON("/api/ask", { question: q });
+          out.innerHTML = this.result(r, (Date.now() - started) / 1000);
+        } catch (err) {
+          out.innerHTML = errorState({
+            title: "The question could not be answered",
+            body: String(err.message || err),
+          });
+        } finally {
+          go.disabled = false;
+        }
+      });
+    },
+
+    result(r, secs) {
+      const cites = r.citations || [];
+      const invalid = r.invalid_citations || [];
+
+      /* A refusal is a successful outcome, so it gets the neutral empty state
+         rather than the error state. Showing it in red would teach the reader
+         the opposite of what the system is for. */
+      if (r.refused) {
+        return panel({
+          title: "Declined",
+          note: `${secs.toFixed(1)}s · ${num(r.retrieved || 0)} passages read`,
+          body: empty({
+            title: "Not supported by the archive",
+            body: "The stored documents do not contain enough to answer this. "
+                + "Declining is the correct outcome here — the alternative is "
+                + "inventing something that sounds right.",
+          }),
+        });
+      }
+
+      return panel({
+        title: "Answer",
+        note: `${secs.toFixed(1)}s · ${num(cites.length)} citation(s) · `
+            + `${num(r.retrieved || 0)} passages read`,
+        body: `
+          <div class="prose">${md(r.answer || "")}</div>
+          ${invalid.length ? `<div class="state error">
+            <div class="state-title">${num(invalid.length)} fabricated citation(s) caught</div>
+            <div class="state-body">The model cited ${esc(invalid.join(", "))},
+              which does not point at any passage it was given. Reported rather
+              than rendered as though it resolved.</div>
+          </div>` : ""}
+          ${cites.length ? `<ol class="cites">${cites.map(c => `
+            <li>
+              ${c.url ? `<a href="${esc(c.url)}" target="_blank" rel="noopener">${esc(c.title || c.url)}</a>`
+                      : esc(c.title || "untitled")}
+              ${c.source_name ? ` <span class="muted">&middot; ${esc(c.source_name)}</span>` : ""}
+            </li>`).join("")}</ol>`
+            : empty({ title: "No citations", body: "An answer with nothing behind it is an assertion. Treat it with suspicion." })}`,
+      });
+    },
+  };
 
   /* ======================================================================
      OVERVIEW — what is happening in my corpus?
@@ -322,17 +436,84 @@ const Views = (() => {
   /* ======================================================================
      GEOGRAPHY — deliberately empty until Sprint 3
      ====================================================================== */
+  /* This view said "Geographic data not yet modelled" long after the gazetteer
+     and `finding_locations` shipped and 135 of 165 locations had coordinates.
+     A dashboard that denies a working feature is worse than one that omits it:
+     it tells the reader to stop looking. Now rendered from
+     /api/analytics/geography.
+
+     No choropleth, deliberately. The gazetteer holds approximate centroids and
+     no boundary polygons, so a shaded-region map would be drawing borders this
+     project does not have. A ranked list of located places is what the data
+     actually supports. */
   const Geography = {
     async render(el) {
       el.innerHTML = pageHeader({
         title: "Regions",
-        sub: "Geographic distribution of policy attention across Indian states and districts.",
+        sub: "Where the claims are about. Coordinates come from a fixed gazetteer, not from a model.",
+      }) + `<div id="geo-panel">${loading(5)}</div>`;
+
+      let data;
+      try {
+        data = await api("/api/analytics/geography");
+      } catch (err) {
+        document.getElementById("geo-panel").innerHTML = errorState({
+          title: "Could not load regions",
+          body: String(err.message || err),
+        });
+        return;
+      }
+
+      const g = (data && data.geography) || {};
+      const gz = (data && data.gazetteer) || {};
+      const points = g.points || [];
+      const host = document.getElementById("geo-panel");
+
+      if (!points.length) {
+        host.innerHTML = panel({
+          body: empty({
+            title: "Nothing located yet",
+            body: "No claim carries a place the gazetteer could resolve. Run "
+                + "`python -m geo.backfill` after analysing documents.",
+          }),
+        });
+        return;
+      }
+
+      /* "None" arrives as a STRING from the country-centroid fallback rows,
+         not as null, so a plain falsy check lets it through and prints the
+         word "None" on screen. */
+      const real = v => (v && v !== "None" && v !== "null") ? String(v) : "";
+      const placeOf = p => real(p.city) || real(p.district) || real(p.state)
+                        || real(p.place) || real(p.country) || "unresolved";
+
+      const ranked = points
+        .map(p => ({ label: placeOf(p), value: p.findings || 0,
+                     method: p.extraction_method || "" }))
+        .sort((a, b) => b.value - a.value);
+
+      host.innerHTML = metrics([
+        { label: "locations", value: num(g.locations || 0) },
+        { label: "with coordinates", value: num(g.with_coordinates || 0) },
+        { label: "distinct markers", value: num(g.distinct_markers || 0) },
+        { label: "gazetteer places", value: num(gz.places || 0) },
+      ]) + panel({
+        title: "Claims by place",
+        note: "ranked by how many claims name each place",
+        body: bars(ranked.slice(0, 20)),
       }) + panel({
-        body: empty({
-          title: "Geographic data not yet modelled",
-          body: "Documents are not yet resolved to regions, so there is nothing truthful to map. This view will show state and district coverage once the gazetteer and region tables exist.",
-          sprint: "Sprint 3 — geographic metadata & entity modelling",
-        }),
+        title: "How precise is it?",
+        note: "country-level means the claim named India and nothing narrower",
+        body: bars((g.by_specificity || []).map(s => ({
+          label: s.level, value: s.locations || 0,
+        }))),
+      }) + panel({
+        title: "What this map can and cannot do",
+        body: `<div class="prose"><p>${esc(gz.implication
+            || "Approximate centroids only — no boundary polygons.")}</p>
+          <p class="muted">Resolution: ${esc(gz.resolution || "unknown")} ·
+          ${num(gz.places || 0)} places, ${num(gz.states_and_uts || 0)} states and UTs,
+          ${num(gz.aliases || 0)} aliases.</p></div>`,
       });
     },
   };
@@ -842,6 +1023,6 @@ const Views = (() => {
     },
   };
 
-  return { Overview, Corpus, Sources, Analyses, Geography,
+  return { Ask, Overview, Corpus, Sources, Analyses, Geography,
            Findings, Entities, Relationships, Decisions, Retrieval };
 })();

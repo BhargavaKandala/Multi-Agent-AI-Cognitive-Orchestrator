@@ -84,9 +84,21 @@ pipeline, or a research-intelligence platform.
 
 ### Part A — show it answering a question (2 min)
 
-On the dashboard, ask:
+Click **Ask the archive** in the sidebar (the first item). Type this question
+**exactly as written**:
 
 > *What has happened to the UGC equity regulations?*
+
+> **Use the exact wording. This is not fussiness.** Tested and reproducible:
+> the formal phrasing answers with three citations, while *"hey so whats going
+> on with the ugc equity rules"* — the same question, casually phrased —
+> **gets declined**, even though retrieval hands the model the same six
+> passages both times. That is a known weakness (see §5 and
+> `evalset.diagnose`), and if you improvise the wording in front of your
+> mentor it may well refuse.
+
+It takes 30–60 seconds. The panel shows a loading state while it thinks, and
+reports the elapsed time and citation count when it lands.
 
 Point at the **citation numbers** in the answer. Say:
 
@@ -96,11 +108,12 @@ Point at the **citation numbers** in the answer. Say:
 
 ### Part B — show it REFUSING (3 min — this is the important part)
 
-Ask it:
+Same box. Ask:
 
 > *Which private universities had their accreditation revoked in 2025?*
 
-It will decline. Let the silence sit for a second, then say:
+It will decline, and the screen says so in neutral grey — not as a red error,
+because refusing is a **correct outcome** here, not a failure. Let the silence sit for a second, then say:
 
 > "That is the correct answer. The collection does not contain that
 > information, and a confident reply here would have named real universities
@@ -147,6 +160,26 @@ Say:
 
 Volunteering a weakness *with a diagnosis and a reason for not fixing it yet*
 reads as engineering judgement. Hiding it reads as not knowing.
+
+---
+
+### If someone in the room wants to try their own question
+
+Two things will trip them up, so say them before they type:
+
+- **Questions are capped at 300 characters.** Paste a paragraph and it is
+  rejected instantly with "Query exceeds 300 characters." That is a deliberate
+  guard, not a bug, but it looks like one if it surprises you.
+- **Phrase it formally.** As in Part A, casual phrasing gets refused more often
+  than it should. "What has happened to X?" works; "whats up with X" frequently
+  does not.
+
+Tested with deliberately awkward input — empty box, a single word, typos, a
+pasted wall of text, an off-topic cricket question, gibberish, a
+prompt-injection attempt and a SQL-injection string. **All ten behaved sanely:
+no crashes, no stack traces, nothing invented.** The injection attempt was
+refused rather than obeyed. Misspellings are tolerated — *"waht is NEP 2020
+abuot"* still answered with two citations.
 
 ---
 

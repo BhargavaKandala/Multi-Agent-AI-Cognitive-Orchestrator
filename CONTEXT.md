@@ -77,6 +77,71 @@ Future work attaches at these seams and nowhere else.
 ## 7. Change Log
 Every structural edit is recorded here. Newest first.
 
+### 2026-10-14 · User testing, and the two things it found
+
+Everything before this was verified through `curl` and the test suites, which
+exercise the engine and say nothing about what a person in front of the
+dashboard experiences. Two defects surfaced immediately, and both were in the
+gap between what the system can do and what it visibly offers.
+
+**The dashboard could not ask a question against the stored archive.** Its only
+question box posted to `/api/run` — the ~8-minute path that goes out to the live
+web. The two fast paths (`/api/ask` at 30–110 s, `/api/research` at 45–90 s)
+were reachable only by API call. **This broke `PRESENTING.md`**, which told the
+reader to ask two specific questions "on the dashboard": done there, both would
+have kicked off an eight-minute live web run instead of the cited answer and
+the refusal, and the refusal moment — the most important thing in the demo —
+would not have happened at all.
+
+Fixed by adding an **Ask** view (`static/views.js`, route in `app.js`, nav in
+`index.html`, `postJSON` in `ui.js`). A refusal renders in neutral grey through
+the normal empty state, not as a red error, because refusing is a correct
+outcome and colouring it like a failure would teach the reader the opposite of
+the design. `NOT_IN_CORPUS` is an internal protocol token and is not shown.
+`postJSON` carries a 240-second abort with a message explaining that CPU-pinned
+models are slow, rather than a request that never settles.
+
+**The Regions view denied a shipped feature existed.** It rendered a hardcoded
+"Geographic data not yet modelled … nothing truthful to map", long after the
+gazetteer, `finding_locations` and `/api/analytics/geography` all worked — 165
+locations, **135 with coordinates, 21 distinct markers**. A dashboard that
+denies a working feature is worse than one that omits it: it tells the reader
+to stop looking. Now rendered from the real endpoint, deliberately as ranked
+bars rather than a choropleth, because the gazetteer holds centroids and no
+boundary polygons. The same read exposed `"place": "None"` arriving as a STRING
+from the country-centroid fallback, which a plain falsy check lets through and
+prints on screen; the view filters it explicitly.
+
+`views.js`'s own header comment listed geography, entities and embeddings as
+"data does not exist yet" years after they shipped. **An empty state is a claim
+about the system, so it goes stale like any other claim** — the comment now
+says so, and says to delete a placeholder when its sprint lands.
+
+**Messy-input testing: 10 of 10 behaved sanely.** Empty and whitespace-only
+input get a 400 in under 0.1 s; a 2,000-character paste gets "Query exceeds 300
+characters"; an off-topic cricket question, gibberish, and a SQL-injection
+string are all refused; a **prompt-injection attempt was refused rather than
+obeyed**; and misspelled input still answered — *"waht is NEP 2020 abuot"*
+returned two citations. No crashes, no stack traces, nothing invented.
+
+**One finding worth more than the rest: register changes the answer.** Asked
+*"What has happened to the UGC equity regulations?"* the system answers with
+three citations. Asked *"hey so whats going on with the ugc equity rules"* it
+**refuses** — reproducible 2/2 each way, with retrieval handing the model the
+same six passages both times. This is the over-refusal problem in its most
+user-visible form: a person typing naturally gets "I don't know" where the same
+question formally phrased gets a cited answer. Still not tuned, for the reason
+it was never tuned — loosening the refusal rule is the change most likely to
+turn safe misses into fabrications — but `PRESENTING.md` now warns, in the demo
+script itself, to use the exact wording, because improvising in front of an
+audience will refuse.
+
+**First frontend tests in the project** (`tests/test_frontend_render.js`, 20
+checks via Node, kept out of the 806 since the Python suites need no Node).
+They load the real `ui.js` and `views.js` in a VM and assert the three things
+that regress invisibly: refusal-as-result, fabricated-citation surfacing, and
+escaping of untrusted source titles.
+
 ### 2026-10-12 (last) · Making ratification possible to actually do
 
 Ratification blocks every improvement claim in this project, it is reading and

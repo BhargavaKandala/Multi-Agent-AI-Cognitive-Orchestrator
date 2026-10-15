@@ -442,6 +442,7 @@ const Research = (() => {
    Router + shell
    ========================================================================== */
 const ROUTES = {
+  ask:           Views.Ask,
   overview:      Views.Overview,
   corpus:        Views.Corpus,
   sources:       Views.Sources,
