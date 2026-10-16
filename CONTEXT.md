@@ -77,6 +77,69 @@ Future work attaches at these seams and nowhere else.
 ## 7. Change Log
 Every structural edit is recorded here. Newest first.
 
+### 2026-10-16 · Tried to make retrieval and understanding better. Measured. Reverted half.
+
+Asked to improve answer quality, the obvious lever was the refusal prompt —
+three of four evaluation failures were cases where the supporting passage
+ranked #1 or #2 and the model declined anyway, and casual phrasing was refused
+where formal phrasing answered. So the prompt was changed to interpret loosely
+worded questions and to permit PARTIAL answers instead of all-or-nothing.
+
+**It made the system worse, and the frozen set caught it.**
+
+| | baseline | with the new prompt | reverted |
+|---|---|---|---|
+| passed | 10 | **8** | 10 |
+| answerable passed | 6 | 4 | 6 |
+| refusals correct | 4 | 4 | 4 |
+| fabrications | 0 | **0** | 0 |
+| safe misses | 4 | 6 | 4 |
+| ungrounded passes | 1 | **4** | 2 |
+
+`ministry-responsible` and `nep-2020-scope` both broke. The anti-fabrication
+guards held — zero fabrications throughout, which is the one thing that could
+not be traded — but **the `ungrounded_passes` jump from 1 to 4 is the real
+tell**: "answer as much as the passages support" produced *uncited* answers.
+Four questions passed while citing nothing, a quality regression hiding inside
+the pass count. Reverted from `fd913f3`, and the revert was then verified
+rather than assumed: the re-run is **per-question identical to the baseline**.
+
+The lesson is the one the harness was built for. The prompt change was
+plausible, well-argued, addressed a real measured weakness — and was wrong.
+Without a frozen set it would have shipped, and the story would have been
+"improved the refusal logic" rather than "lost two correct answers and three
+citations".
+
+**The retrieval work survives, on its own evidence rather than on an answer-
+quality claim it cannot make.** Reading what retrieval actually returned for a
+refused question showed four of six passages were a paywall prompt, a nav menu
+and a byline. Surveying the index: **27 of 139 chunks (19%) were page
+furniture, 11 of them Google's minified JavaScript** (`window.WIZ_global_data`)
+stored as article text from `news.google.com/rss/articles/...` redirect URLs
+that never contain the article. `retrieval/chunker.py` now drops furniture and
+strips furniture preambles; the index went 139 -> 118 chunks with 0 script
+payloads and 0 furniture.
+
+Three corrections were needed along the way, each caught by a test or a
+measurement rather than by inspection:
+
+  * the filter first dropped content on STRUCTURAL tells alone, and a test
+    handing it a long run-on paragraph caught it. A drop now requires a
+    furniture *phrase*; losing prose is permanent, keeping a menu costs one
+    weak chunk. This also saved Indian scheme names, which are long
+    capitalised runs that the nav-bar heuristic would otherwise have eaten;
+  * the nav-run regex required title case and so broke at the first acronym
+    ("UPSC"), missing the very menu it was written to catch;
+  * the 11 JavaScript chunks SURVIVED a full reindex, because
+    `index_document` returned early when a document yielded no chunks and
+    `save_chunks` is the only delete site. The filter looked like it had done
+    nothing. Fixed with `storage.clear_chunks`.
+
+**Net honest result: no measured improvement in answers.** The index is
+materially cleaner and two real defects are fixed, but the evaluation set is
+unmoved at 10 of 14, and this entry says so rather than presenting the cleanup
+as a quality win.
+
 ### 2026-10-14 · User testing, and the two things it found
 
 Everything before this was verified through `curl` and the test suites, which
