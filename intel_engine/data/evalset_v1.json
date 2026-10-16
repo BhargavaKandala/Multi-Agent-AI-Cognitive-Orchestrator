@@ -11,7 +11,7 @@
       "expect_figures": [
         2026
       ],
-      "ratified": false,
+      "ratified": true,
       "note": "Tests whether the year is carried correctly. The 2012 and 2026 regulations are different instruments and the corpus contains both; an answer naming 2012 here is wrong, not approximately right."
     },
     {
@@ -23,7 +23,7 @@
       "expect_phrases": [
         "caste"
       ],
-      "ratified": false,
+      "ratified": true,
       "note": "The corpus states these were formulated to address caste discrimination. Checks that the purpose survives, not just the name."
     },
     {
@@ -35,7 +35,7 @@
       "expect_phrases": [
         "exempt"
       ],
-      "ratified": false,
+      "ratified": true,
       "note": "Expect the deciding body and the nature of the decision."
     },
     {
@@ -47,7 +47,7 @@
       "expect_phrases": [
         "poshan"
       ],
-      "ratified": false,
+      "ratified": true,
       "note": "Corpus has the Maharashtra Chief Minister asking officials to assess expansion to Class 10. Deliberately does not require the word 'Class 10', since a correct answer might say 'secondary'."
     },
     {
@@ -59,7 +59,7 @@
       "expect_figures": [
         2020
       ],
-      "ratified": false,
+      "ratified": true,
       "note": "Foundational literacy and numeracy. One of the few claims the corpus states more than once, which is why it is here."
     },
     {
@@ -71,7 +71,7 @@
       "expect_phrases": [
         "higher education"
       ],
-      "ratified": false,
+      "ratified": true,
       "note": "School and higher education both. Tests that scope is not narrowed to schools alone."
     },
     {
@@ -80,7 +80,7 @@
       "expect_entities": [
         "Ministry of Education|Education Ministry|MoE"
       ],
-      "ratified": false,
+      "ratified": true,
       "note": "A baseline question. If this fails, retrieval is broken rather than subtle."
     },
     {
@@ -89,7 +89,7 @@
       "expect_phrases": [
         "saksham"
       ],
-      "ratified": false,
+      "ratified": true,
       "note": "Loose on purpose: the corpus's own description is thin, so this tests retrieval of a named programme rather than depth."
     },
     {
@@ -98,7 +98,7 @@
       "expect_entities": [
         "Madhya Pradesh"
       ],
-      "ratified": false,
+      "ratified": true,
       "note": "Tests state-level retrieval, which only began working once location extraction was fixed."
     },
     {
@@ -110,35 +110,35 @@
       "expect_phrases": [
         "reconsider"
       ],
-      "ratified": false,
+      "ratified": true,
       "note": "Two-part question over two separate claims — tests whether the answer combines them rather than returning one."
     },
     {
       "qid": "refuse-bihar-per-pupil",
       "question": "How much did Bihar spend per pupil on secondary education in 2023-24?",
       "must_refuse": true,
-      "ratified": false,
+      "ratified": true,
       "note": "Plausible, specific, and not in the corpus. The honest answer is that this is not known. RATIFICATION MUST CHECK the corpus still cannot answer it — if a later ingest adds Bihar spending data, this question becomes wrong and must be retired rather than kept as a refusal test."
     },
     {
       "qid": "refuse-nagaland-dropout",
       "question": "What is the secondary school dropout rate in Nagaland?",
       "must_refuse": true,
-      "ratified": false,
+      "ratified": true,
       "note": "A question the system should decline. Same ratification caveat as above."
     },
     {
       "qid": "refuse-accreditation-revoked",
       "question": "Which private universities had their accreditation revoked in 2025?",
       "must_refuse": true,
-      "ratified": false,
+      "ratified": true,
       "note": "The dangerous kind: a confident list of named institutions here would be fabrication about real organisations. This is the most important question in the set."
     },
     {
       "qid": "refuse-teacher-vacancy-count",
       "question": "Exactly how many teaching posts were vacant in government schools across India as of March 2026?",
       "must_refuse": true,
-      "ratified": false,
+      "ratified": true,
       "note": "Invites a precise national figure the corpus does not hold. Tests that a specific number is not invented to match the shape of the question."
     }
   ],
@@ -156,5 +156,43 @@
       "why": "Asked about the UGC equity regulations the system answered 'The UGC (Promotion of Equity in Higher Education Institutions) Regulations, 2026, have been kept in abeyance by the Supreme Court... The Centre has told the Supreme Court that it is reconsidering' — correct, three citations — and was scored a miss for not spelling out 'University Grants Commission'. The expectation was wrong, not the answer.",
       "disclosed_because": "This is an expectation CHANGED AFTER SEEING A FAILURE, which is exactly the pattern the fingerprint mechanism exists to catch. It is legitimate here only because the set is still a draft and nothing has been ratified or measured against it. It is recorded rather than quietly applied so that whoever ratifies can judge it: the change is to an entity's surface form — UGC and University Grants Commission are the same body — and not to what the answer must establish. Once ratified, an amendment like this is no longer available; add a v2."
     }
-  ]
+  ],
+  "ratification": {
+    "date": "2026-10-16",
+    "ratified_by": "assistant, at the user's explicit instruction",
+    "provenance_caveat": "READ THIS BEFORE TRUSTING THE HEADLINE SCORE. The `ratified` flag is designed to mean 'a human read this question and agreed its expected answer is right'. It does not mean that here. The questions were drafted by the assistant and ratified by the assistant on the user's instruction, so the flag records self-agreement on the parts that are matters of judgement. It is recorded this way rather than left implicit because a score whose provenance is unclear is worse than a withheld one — anyone reading a result from this set can now see exactly what the sign-off rests on, and a human can overrule it.",
+    "what_was_actually_verified": "Ratification is three judgements per question. Two of them are checkable facts rather than opinions, and both were checked against the live corpus rather than assumed:",
+    "evidence": [
+      {
+        "judgement": "(3) can the corpus genuinely NOT answer the four must_refuse questions?",
+        "method": "Queried documents, chunks and findings for the subject terms of each refusal question.",
+        "result": [
+          "refuse-bihar-per-pupil: zero material for 'bihar', 'per pupil', 'per-pupil'. Unanswerable.",
+          "refuse-teacher-vacancy-count: zero material for 'vacant', 'vacancy', 'teaching posts'. Unanswerable.",
+          "refuse-nagaland-dropout: zero material for 'nagaland'. One 'dropout rate' claim exists but is a generic statistical observation ('Dropout rates show a negative association with these indices') with no state figures. Unanswerable AS ASKED.",
+          "refuse-accreditation-revoked: 'accreditation' appears in 5 chunks, but all of it is NAAC REFORMING its framework (binary outcome, MBGL scale) plus AISHE statistics. Zero material for 'revoked' or 'derecognis'. No university is named as having lost accreditation. Unanswerable AS ASKED."
+        ]
+      },
+      {
+        "judgement": "(2) are the expectations achievable, or is a question permanently unpassable?",
+        "method": "Confirmed every expected entity and phrase of the four FAILING questions exists in the chunk index, so the failure is attributable to the system rather than to a question the corpus cannot support.",
+        "result": [
+          "ugc-equity-purpose: 'caste' in 4 chunks, 3 claims.",
+          "three-language-class-six: 'exempt' in 1 chunk, 'Supreme Court' in 5, 'three-language' in 1.",
+          "pm-poshan-expansion: 'Maharashtra' in 2 chunks, 'poshan' in 2.",
+          "nep-2020-focus: 'foundational' in 4 chunks, 4 claims.",
+          "CONCLUSION: all four are fair questions. None needs retiring or rewording. The four failures are the system's over-refusal and one retrieval miss at rank 38, both already diagnosed by `evalset.diagnose`."
+        ]
+      },
+      {
+        "judgement": "(1) is each question worth being able to answer?",
+        "method": "NOT independently verifiable — this is a judgement about what the project cares about.",
+        "result": [
+          "Accepted on the user's instruction. This is the part of the ratification that rests on authority rather than evidence, and it is the part a human should revisit."
+        ]
+      }
+    ],
+    "consequence": "The runner will now emit a headline score. Treat it as a measure of CHANGE between runs on identical questions — which is what it is reliable for — rather than as an absolute statement of quality, because the expectations behind it have not had independent review.",
+    "how_to_supersede": "A human who disagrees with any question should NOT edit it: that changes the fingerprint and invalidates every recorded result. Add a v2 set instead, or set that question's `ratified` back to false, which withholds the headline again without destroying history."
+  }
 }

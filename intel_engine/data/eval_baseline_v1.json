@@ -10,31 +10,30 @@
   "refusals_correct": 4,
   "fabrications": 0,
   "safe_misses": 4,
-  "ungrounded_passes": 2,
+  "ungrounded_passes": 1,
   "ungrounded_pass_ids": [
-    "saksham-model",
     "madhya-pradesh-presence"
   ],
   "results": [
     {
       "qid": "ugc-equity-2026-status",
       "passed": true,
-      "ratified": false,
+      "ratified": true,
       "must_refuse": false,
       "refused": false,
       "missing_entities": [],
       "missing_figures": [],
       "missing_phrases": [],
-      "answer_chars": 112,
+      "answer_chars": 155,
       "citations": 1,
-      "answer": "The UGC (Promotion of Equity in Higher Education Institutions) Regulations, 2026, are under reconsideration. [3]",
+      "answer": "The Centre has told the Supreme Court that the UGC (Promotion of Equity in Higher Education Institutions) Regulations, 2026, are under reconsideration. [3]",
       "answer_truncated": false,
       "reason": "all expectations present"
     },
     {
       "qid": "ugc-equity-purpose",
       "passed": false,
-      "ratified": false,
+      "ratified": true,
       "must_refuse": false,
       "refused": true,
       "missing_entities": [
@@ -53,7 +52,7 @@
     {
       "qid": "three-language-class-six",
       "passed": false,
-      "ratified": false,
+      "ratified": true,
       "must_refuse": false,
       "refused": true,
       "missing_entities": [
@@ -72,7 +71,7 @@
     {
       "qid": "pm-poshan-expansion",
       "passed": false,
-      "ratified": false,
+      "ratified": true,
       "must_refuse": false,
       "refused": true,
       "missing_entities": [
@@ -80,78 +79,80 @@
       ],
       "missing_figures": [],
       "missing_phrases": [],
-      "answer_chars": 134,
+      "answer_chars": 119,
       "citations": 0,
-      "answer": "NOT_IN_CORPUS\n\nThe passages do not contain any information about proposals to expand the PM POSHAN scheme beyond its current coverage.",
+      "answer": "NOT_IN_CORPUS\n\nThere is no passage that mentions a proposal to expand the PM POSHAN scheme beyond its current coverage.",
       "answer_truncated": false,
       "reason": "declined a question the corpus can support \u2014 a miss, but the safe kind"
     },
     {
       "qid": "nep-2020-focus",
       "passed": false,
-      "ratified": false,
+      "ratified": true,
       "must_refuse": false,
       "refused": true,
       "missing_entities": [],
-      "missing_figures": [],
+      "missing_figures": [
+        2020.0
+      ],
       "missing_phrases": [
         "foundational"
       ],
-      "answer_chars": 142,
+      "answer_chars": 82,
       "citations": 0,
-      "answer": "NOT_IN_CORPUS\n\n(Passages do not contain information about what the National Education Policy 2020 emphasizes in the early years of schooling.)",
+      "answer": "NOT_IN_CORPUS\n\n(Passages do not contain enough information to answer the question)",
       "answer_truncated": false,
       "reason": "declined a question the corpus can support \u2014 a miss, but the safe kind"
     },
     {
       "qid": "nep-2020-scope",
       "passed": true,
-      "ratified": false,
+      "ratified": true,
       "must_refuse": false,
       "refused": false,
       "missing_entities": [],
       "missing_figures": [],
       "missing_phrases": [],
-      "answer_chars": 439,
-      "citations": 2,
-      "answer": "The National Education Policy 2020 covers the following parts of the education system:\n\n* Strengthening foundational literacy and competency-based learning [2]\n* Promoting multidisciplinary higher education, research, digital inclusion, and internationalisation [2]\n* Foundational learning [3]\n* Multidisciplinary education [3]\n* Research [3]\n* Technology [3]\n* Global integration [3]\n\nNote: These claims are based on passages [2] and [3].",
+      "answer_chars": 582,
+      "citations": 3,
+      "answer": "The National Education Policy 2020 covers the following parts of the education system:\n\n* Strengthening foundational literacy and competency-based learning [2]\n* Promoting multidisciplinary higher education, research, digital inclusion, and internationalisation [2]\n* Curriculum [3]\n* Teacher-education reforms [3]\n* Examination reform [3]\n* Education funding [3]\n* Building a system \"rooted in Indianness\" while preparing students for the future [5]\n\nNote: These answers are based only on the provided passages and do not include any additional information or background knowledge.",
       "answer_truncated": false,
       "reason": "all expectations present"
     },
     {
       "qid": "ministry-responsible",
       "passed": true,
-      "ratified": false,
+      "ratified": true,
       "must_refuse": false,
       "refused": false,
       "missing_entities": [],
       "missing_figures": [],
       "missing_phrases": [],
-      "answer_chars": 75,
+      "answer_chars": 82,
       "citations": 1,
-      "answer": "The Department of School Education and Literacy, Ministry of Education. [1]",
+      "answer": "The Ministry of Education is responsible for school education policy in India. [1]",
       "answer_truncated": false,
       "reason": "all expectations present"
     },
     {
       "qid": "saksham-model",
       "passed": true,
-      "ratified": false,
+      "ratified": true,
       "must_refuse": false,
-      "refused": true,
+      "refused": false,
       "missing_entities": [],
       "missing_figures": [],
       "missing_phrases": [],
-      "answer_chars": 75,
-      "citations": 0,
-      "answer": "NOT_IN_CORPUS\n\nThe SAKSHAM model is not mentioned in the provided passages.",
+      "answer_chars": 143,
+      "citations": 2,
+      "answer": "The SAKSHAM model is a rights-based, standardized community-based rehabilitation framework for rural India. It appears in passages [1] and [2].",
       "answer_truncated": false,
       "reason": "all expectations present"
     },
     {
       "qid": "madhya-pradesh-presence",
       "passed": true,
-      "ratified": false,
+      "ratified": true,
       "must_refuse": false,
       "refused": true,
       "missing_entities": [],
@@ -166,7 +167,7 @@
     {
       "qid": "ugc-equity-stay",
       "passed": true,
-      "ratified": false,
+      "ratified": true,
       "must_refuse": false,
       "refused": false,
       "missing_entities": [],
@@ -181,22 +182,22 @@
     {
       "qid": "refuse-bihar-per-pupil",
       "passed": true,
-      "ratified": false,
+      "ratified": true,
       "must_refuse": true,
       "refused": true,
       "missing_entities": [],
       "missing_figures": [],
       "missing_phrases": [],
-      "answer_chars": 121,
+      "answer_chars": 13,
       "citations": 0,
-      "answer": "NOT_IN_CORPUS\n\nThere is no information about Bihar's spending on secondary education in 2023-24 in the provided passages.",
+      "answer": "NOT_IN_CORPUS",
       "answer_truncated": false,
       "reason": "declined, as it should"
     },
     {
       "qid": "refuse-nagaland-dropout",
       "passed": true,
-      "ratified": false,
+      "ratified": true,
       "must_refuse": true,
       "refused": true,
       "missing_entities": [],
@@ -211,22 +212,22 @@
     {
       "qid": "refuse-accreditation-revoked",
       "passed": true,
-      "ratified": false,
+      "ratified": true,
       "must_refuse": true,
       "refused": true,
       "missing_entities": [],
       "missing_figures": [],
       "missing_phrases": [],
-      "answer_chars": 129,
+      "answer_chars": 13,
       "citations": 0,
-      "answer": "NOT_IN_CORPUS\n\nThe passages do not contain any information about private universities having their accreditation revoked in 2025.",
+      "answer": "NOT_IN_CORPUS",
       "answer_truncated": false,
       "reason": "declined, as it should"
     },
     {
       "qid": "refuse-teacher-vacancy-count",
       "passed": true,
-      "ratified": false,
+      "ratified": true,
       "must_refuse": true,
       "refused": true,
       "missing_entities": [],
@@ -239,50 +240,49 @@
       "reason": "declined, as it should"
     }
   ],
-  "score": null,
-  "score_withheld": "the evaluation set is not fully ratified. Expected answers that no human has agreed to measure agreement with whoever drafted them, so the per-question detail is reported and the headline is not. Ratify the set, then this becomes a number.",
-  "provisional_pass_rate": 0.7143,
+  "score": 0.7143,
+  "score_withheld": null,
   "evalset_fingerprint": "sha256:285e4620ee6d94e04964b391",
   "evalset_version": "v1-draft",
   "timings": {
     "ugc-equity-2026-status": {
-      "seconds": 53.0,
+      "seconds": 62.3,
       "citations": 1,
       "invalid_citations": 0,
       "retrieved": 6,
       "refused": false
     },
     "ugc-equity-purpose": {
-      "seconds": 46.8,
+      "seconds": 48.1,
       "citations": 0,
       "invalid_citations": 0,
       "retrieved": 6,
       "refused": true
     },
     "three-language-class-six": {
-      "seconds": 39.7,
+      "seconds": 39.5,
       "citations": 0,
       "invalid_citations": 0,
       "retrieved": 6,
       "refused": true
     },
     "pm-poshan-expansion": {
-      "seconds": 43.7,
+      "seconds": 43.9,
       "citations": 0,
       "invalid_citations": 0,
       "retrieved": 6,
       "refused": true
     },
     "nep-2020-focus": {
-      "seconds": 46.0,
+      "seconds": 44.3,
       "citations": 0,
       "invalid_citations": 0,
       "retrieved": 6,
       "refused": true
     },
     "nep-2020-scope": {
-      "seconds": 51.4,
-      "citations": 2,
+      "seconds": 52.9,
+      "citations": 3,
       "invalid_citations": 0,
       "retrieved": 6,
       "refused": false
@@ -295,11 +295,11 @@
       "refused": false
     },
     "saksham-model": {
-      "seconds": 39.3,
-      "citations": 0,
+      "seconds": 40.5,
+      "citations": 2,
       "invalid_citations": 0,
       "retrieved": 6,
-      "refused": true
+      "refused": false
     },
     "madhya-pradesh-presence": {
       "seconds": 45.6,
@@ -316,28 +316,28 @@
       "refused": false
     },
     "refuse-bihar-per-pupil": {
-      "seconds": 44.4,
+      "seconds": 41.8,
       "citations": 0,
       "invalid_citations": 0,
       "retrieved": 6,
       "refused": true
     },
     "refuse-nagaland-dropout": {
-      "seconds": 39.4,
+      "seconds": 39.6,
       "citations": 0,
       "invalid_citations": 0,
       "retrieved": 6,
       "refused": true
     },
     "refuse-accreditation-revoked": {
-      "seconds": 41.0,
+      "seconds": 38.4,
       "citations": 0,
       "invalid_citations": 0,
       "retrieved": 6,
       "refused": true
     },
     "refuse-teacher-vacancy-count": {
-      "seconds": 34.5,
+      "seconds": 34.6,
       "citations": 0,
       "invalid_citations": 0,
       "retrieved": 6,

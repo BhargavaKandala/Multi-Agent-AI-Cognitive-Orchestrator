@@ -485,9 +485,35 @@ def main() -> int:
           len(live.refusal_questions) >= 3,
           "a set of only answerable questions rewards always answering — the "
           "exact failure the project exists to avoid")
-    check("it is NOT marked ratified", not live.fully_ratified,
-          "these expectations were drafted, not agreed; marking them ratified "
-          "would be claiming a human signed off when none has")
+    # This assertion used to require the set to be UNRATIFIED, on the grounds
+    # that marking it ratified would claim a human sign-off that had not
+    # happened. The set has since been ratified by the assistant on the user's
+    # instruction — so the guard moves rather than disappears: ratification is
+    # now allowed, but ONLY with its provenance written down. An unexplained
+    # `ratified: true` is the thing that was actually dangerous, not the flag.
+    if live.fully_ratified:
+        raw_live = json.loads(schema.DEFAULT_PATH.read_text(encoding="utf-8"))
+        rat = raw_live.get("ratification") or {}
+        check("a ratified set records WHO ratified it", bool(rat.get("ratified_by")),
+              "a score whose provenance is unknown is worse than no score")
+        check("and states plainly that it was not independent human review",
+              "not" in (rat.get("provenance_caveat") or "").lower()
+              and "human" in (rat.get("provenance_caveat") or "").lower(),
+              "the flag's normal meaning is human agreement; if that is not "
+              "what happened, the file must say so")
+        check("and records what was actually verified against the corpus",
+              bool(rat.get("evidence")) and len(rat["evidence"]) >= 2,
+              "the checkable half of ratification — are refusal questions "
+              "genuinely unanswerable, are expectations achievable — must be "
+              "evidence, not assertion")
+        check("and says how a human can supersede it",
+              bool(rat.get("how_to_supersede")))
+        check("the file-level note points at the ratification record",
+              "RATIFIED" in raw_live.get("note", ""),
+              "a reader must not have to find it by accident")
+    else:
+        check("an unratified set withholds the headline",
+              not live.fully_ratified)
     check("its fingerprint is stable across loads",
           freeze.fingerprint(live) == freeze.fingerprint(schema.load()))
     check("every question carries a note explaining itself",

@@ -489,7 +489,27 @@ Full setup, model creation and troubleshooting: `docs/DEVELOPMENT.md`.
 
 ## 6. The next action
 
-**RATIFY the frozen evaluation set.** It now exists in draft (`evalset/`,
+**DONE — ratified 2026-10-16, score 0.7143 (10/14).** See the `ratification`
+block in `data/evalset_v1.json` for who signed it off and what was verified;
+the short version is that the assistant ratified its own drafted questions on
+instruction, every refusal question was confirmed genuinely unanswerable
+against the corpus, and every failing question's expectations were confirmed
+achievable — so no question is unfair and none was reworded to flatter the
+score. A human should still review judgement (1), whether each question is
+worth answering.
+
+**The next action is now what ratification unblocked: fix the over-refusal.**
+Three of the four failures are the refusal prompt (supporting passage ranked #1
+or #2 and the model declined anyway); one is a retrieval miss at rank 38
+against `top_k=6`. Both are measurable now — a change either moves 0.7143 or it
+does not. The first attempt at this has already been made and reverted on
+evidence (passes 10 -> 8, uncited answers up 1 -> 4), so the next attempt
+should be narrower: permit informal phrasing WITHOUT permitting uncited partial
+answers, which is what broke it.
+
+---
+
+**Superseded: RATIFY the frozen evaluation set.** It now exists in draft (`evalset/`,
 `data/evalset_v1.json`): 14 questions, 4 of them questions the system should
 decline, with a content fingerprint that makes "frozen" enforceable rather than
 promised. It has been run end to end: **10 of 14 passed, 4 of 4 refusals

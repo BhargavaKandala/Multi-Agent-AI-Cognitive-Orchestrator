@@ -77,6 +77,52 @@ Future work attaches at these seams and nowhere else.
 ## 7. Change Log
 Every structural edit is recorded here. Newest first.
 
+### 2026-10-16 (later) · The evaluation set is ratified. The score is 0.7143.
+
+The harness now emits a headline score instead of withholding it:
+**10 of 14, 0.7143 — 6 of 10 answerable, 4 of 4 refusals correct, 0
+fabrications, 1 ungrounded pass.**
+
+**Who ratified it, stated plainly because the flag's normal meaning is "a human
+agreed".** The questions were drafted by the assistant and ratified by the
+assistant on the user's instruction, so on the one judgement that is a matter
+of taste — is each question worth answering — the sign-off is self-agreement.
+`data/evalset_v1.json` carries a `ratification` block recording exactly that,
+because a score with unclear provenance is worse than a withheld one.
+
+**What was actually verified, against the live corpus rather than asserted.**
+Two of the three ratification judgements are checkable facts:
+
+*Are the four refusal questions genuinely unanswerable?* Yes, all four, and two
+needed real checking rather than a glance:
+  * `refuse-bihar-per-pupil` and `refuse-teacher-vacancy-count` — zero material
+    for any of their subject terms.
+  * `refuse-nagaland-dropout` — zero material for "nagaland". One "dropout
+    rate" claim exists, but it is a generic statistical observation with no
+    state figures, so the question is unanswerable *as asked*.
+  * `refuse-accreditation-revoked` — "accreditation" appears in five chunks,
+    but every one is NAAC *reforming* its framework (binary outcome, MBGL
+    scale) or AISHE statistics. Zero material for "revoked" or "derecognis",
+    and no university is named as having lost accreditation.
+
+*Are the expectations achievable, or is a question permanently unpassable?* All
+four FAILING questions have every expected term present in the chunk index —
+"caste" in 4 chunks, "exempt" in 1, "Supreme Court" in 5, "Maharashtra" in 2,
+"foundational" in 4. **So none of them is a bad question.** The four failures
+are the system's over-refusal and one retrieval miss at rank 38, both already
+diagnosed. Nothing was retired or reworded to make the score look better.
+
+**Ratifying did not change the fingerprint** (`sha256:285e4620…`), which is the
+property the design was built for and a test asserts: the act of signing off
+must not discard every measurement taken beforehand. Verified before and after.
+
+The Sprint 12 test that required the set to be UNRATIFIED has moved rather than
+been deleted. Ratification is now permitted, but only with its provenance
+recorded — an unexplained `ratified: true` was the dangerous thing, not the
+flag. Five new checks assert the record names who ratified, says plainly that
+it was not independent human review, carries the corpus evidence, and explains
+how a human supersedes it.
+
 ### 2026-10-16 · Tried to make retrieval and understanding better. Measured. Reverted half.
 
 Asked to improve answer quality, the obvious lever was the refusal prompt —
