@@ -141,6 +141,68 @@ def main() -> int:
     check("whitespace-only text produces no chunks",
           retrieval.chunk_text("   \n\n  ") == [])
 
+    print("\n=== 1c. Page furniture never reaches the index ===")
+    # Found by reading what retrieval actually returned for a question it
+    # refused: four of six passages were a paywall prompt, a nav menu and a
+    # byline. 27 of 139 chunks (19%) were furniture, 11 of them Google's
+    # minified JavaScript stored as article text.
+    from retrieval.chunker import (looks_like_furniture,
+                                   strip_furniture_prefix)
+
+    for junk, why in [
+        ('window.WIZ_global_data = {"AfY8Hf":true,"Dftppe":"x"}',
+         "script payload, never prose"),
+        ("E-Paper Subscribe Subscribe Enjoy unlimited access Subscribe Now!",
+         "paywall prompt"),
+        ("Menu Menu Home UPSC Exam Vajiram Toppers CSE Toppers IFoS Toppers",
+         "nav bar mixing acronyms — broke the title-case-only regex"),
+        ("Follow us Download app Privacy policy Terms of use All rights reserved",
+         "footer"),
+    ]:
+        check(f"furniture: {why}", looks_like_furniture(junk), repr(junk[:44]))
+
+    # The asymmetry that matters: dropping prose loses evidence permanently,
+    # keeping a menu costs one weak chunk. So a drop needs a furniture PHRASE —
+    # structural tells alone are not enough.
+    for keep, why in [
+        ("word " * 400,
+         "unpunctuated and repetitive, but a test caught this being dropped"),
+        ("The UGC regulations were stayed. The Centre is reconsidering them.",
+         "ordinary prose"),
+        ("Samagra Shiksha Abhiyan Poshan Shakti Nirman PM SHRI Navodaya "
+         "Vidyalaya Samiti reviewed the scheme and confirmed the allocation.",
+         "Indian scheme names are long capitalised runs — the nav-run tell "
+         "alone would have eaten this"),
+        ("Officials confirmed the allocation. Subscribe to our newsletter for "
+         "more updates on this and other stories from across the country.",
+         "a stock phrase inside real prose is not furniture"),
+    ]:
+        check(f"kept: {why[:52]}", not looks_like_furniture(keep))
+
+    # A chunk that is mostly prose but carries a furniture preamble keeps its
+    # prose. This exact chunk holds the answer to an evaluation question, so
+    # dropping it would have deleted the answer.
+    mixed = ("E-Paper Subscribe Subscribe Enjoy unlimited access Subscribe "
+             "Now! Get features like The Centre on Thursday told the Supreme "
+             "Court that it is reconsidering the University Grants Commission "
+             "2026 regulations on promoting equity in higher educational "
+             "institutions, which the court had kept in abeyance.")
+    check("a prose chunk with a furniture preamble is NOT dropped",
+          not looks_like_furniture(mixed),
+          "it holds the answer to ugc-equity-stay")
+    stripped = strip_furniture_prefix(mixed)
+    check("and its preamble is cut off instead", len(stripped) < len(mixed))
+    check("the prose survives the cut", "Supreme Court" in stripped
+          and "reconsidering" in stripped)
+    check("furniture later in a chunk is left alone",
+          strip_furniture_prefix(
+              "Officials confirmed the allocation for every district before "
+              "the end of the year. Subscribe for more updates on this story.")
+          .startswith("Officials"),
+          "mid-text furniture is usually a caption belonging to the article")
+    check("stripping never empties a chunk",
+          strip_furniture_prefix("Subscribe Now! Tiny.") == "Subscribe Now! Tiny.")
+
     one_para = "word " * 2000                       # far over the ceiling
     big = retrieval.chunk_text(one_para)
     check("a single over-long paragraph is split, not truncated",

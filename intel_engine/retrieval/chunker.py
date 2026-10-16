@@ -30,6 +30,10 @@ TARGET_CHARS = 1200
 OVERLAP_CHARS = 200
 MIN_CHARS = 120          # below this a chunk carries too little to embed usefully
 
+# How far into a chunk a furniture preamble may reach. Past this it is not a
+# preamble any more, it is part of the text, and cutting there removes prose.
+_PREFIX_WINDOW = 220
+
 _PARA = re.compile(r"\n\s*\n")
 # Split after . ! ? followed by whitespace. Deliberately simple: a cleverer
 # splitter is a dependency, and this runs on already-extracted prose.
@@ -142,8 +146,184 @@ def _split_long(text: str, start: int) -> list[tuple[str, int, int]]:
     return final
 
 
+# Phrases that appear only in page furniture — navigation, paywalls, cookie
+# banners, share bars. Boring and literal on purpose: a classifier here would
+# be a model call per chunk, and this has to be free and reproducible.
+_FURNITURE_PHRASES = (
+    "subscribe", "e-paper", "epaper", "unlimited access", "sign in",
+    "newsletter", "cookie", "privacy policy", "terms of use",
+    "all rights reserved", "follow us", "download app", "whatsapp channel",
+    "most read", "advertisement", "sponsored", "share this",
+    "skip to content", "toggle navigation", "menu menu",
+)
+
+# Script payloads. These are not prose at all and must never be retrievable.
+_SCRIPT_TELLS = (
+    "window.wiz_global_data", "window._", "function(){", "var _g=", "<script",
+    "googletag", "dataLayer.push", "!function(", "self.__next_f",
+)
+
+# A word repeated three or more times running — "Menu Menu Menu", "Home Home".
+_REPEATED_RUN = re.compile(r"\b(\w+)\b(?:\s+\1\b){2,}", re.I)
+
+# Six or more consecutive capitalised words with nothing lowercase between
+# them. This is the nav-bar signature: "Home UPSC Exam Vajiram Toppers CSE
+# Toppers IFoS Toppers".
+#
+# The token is [A-Z][A-Za-z]+ rather than [A-Z][a-z]+ because real menus mix
+# acronyms with words, and requiring title case broke the run at the first
+# "UPSC" — which is exactly how the first version of this missed a menu it was
+# written to catch.
+#
+# Safe against prose because prose glues proper nouns together with lowercase
+# function words, which end the run: "the Ministry of Education and the
+# University Grants Commission" never reaches six consecutive, and punctuation
+# (the separator here is spaces and tabs only) ends it too — so a dateline
+# like "NEW DELHI: The Supreme Court" is broken by the colon.
+_NAV_RUN = re.compile(r"(?:\b[A-Z][A-Za-z]+\b[ \t]+){5,}\b[A-Z][A-Za-z]+\b")
+
+
+def looks_like_furniture(text: str) -> bool:
+    """Is this chunk website plumbing rather than something worth retrieving?
+
+    WHY THIS EXISTS, measured rather than supposed. Asked a question it had the
+    material to answer, `/api/ask` declined. Reading what retrieval actually
+    handed the model explained it: four of the six passages were a paywall
+    prompt, a navigation menu and a byline. The model was not being obtuse — it
+    was given mostly furniture and correctly refused to answer from it.
+
+    Surveying the index then found **27 of 139 chunks (19%) were furniture**,
+    and 11 of those were Google's minified JavaScript (`window.WIZ_global_data`)
+    stored as article text, fetched from `news.google.com/rss/articles/...`
+    redirect URLs that never contain the article.
+
+    `looks_like_prose` already detects this correctly. The gap was WHERE it ran:
+    `ingest.py` applies a full admission battery, but the `/api/run` path used
+    its own duplicate copy only as a RELATIVE test — "is this fetched body
+    better than the snippet I have" — never as an absolute reject. So this
+    guard sits at chunk time instead, the one choke point every path passes
+    through, rather than being patched into each path and missed by the next.
+
+    Script tells are decisive on their own. Furniture phrases are not: a real
+    article's header mentions "min read" too, so a phrase only counts alongside
+    a structural tell — no sentence punctuation, or a repeated token run.
+    """
+    body = (text or "").strip()
+    if not body:
+        return True
+    low = body.lower()
+
+    if any(t in low for t in _SCRIPT_TELLS):
+        return True
+
+    words = re.findall(r"\w+", body)
+    if not words:
+        return True
+
+    sentences = len(re.findall(r"[.!?](?:\s|$)", body))
+    no_prose = sentences == 0 and len(words) > 20
+    repeated = bool(_REPEATED_RUN.search(body))
+    nav_run = bool(_NAV_RUN.search(body))
+    phrase_hits = sum(1 for p in _FURNITURE_PHRASES if p in low)
+
+    # A DROP ALWAYS NEEDS A FURNITURE PHRASE (script tells returned above).
+    # Structural tells alone are not enough, and that is a correction: an
+    # earlier version dropped anything unpunctuated with a repeated token run,
+    # which a test caught by handing it a long run-on paragraph. Real documents
+    # contain unpunctuated repetitive text that is still content — a flattened
+    # table, a list of district names — and losing it silently is the failure
+    # this whole filter exists to avoid. Furniture announces itself in words;
+    # structure only corroborates.
+    #
+    # The cost, accepted: a bare nav bar carrying no stock phrase at all
+    # ("Home About Contact Careers Sitemap Archive") survives. It is short,
+    # ranks weakly, and is worth far less than the risk of deleting prose.
+    if phrase_hits and (no_prose or repeated or nav_run):
+        return True
+    if phrase_hits >= 3 and sentences <= 1:
+        return True
+    return False
+
+
+def strip_furniture_prefix(text: str) -> str:
+    """Remove a leading run of page furniture, keeping the prose after it.
+
+    The case that forced this is the most important chunk in the corpus for one
+    of the evaluation questions:
+
+        "E-Paper Subscribe Subscribe Enjoy unlimited access Subscribe Now! Get
+         features like The Centre on Thursday told the Supreme Court that it is
+         reconsidering the University Grants Commission's (UGC) 2026 regulations
+         on promoting equity..."
+
+    `looks_like_furniture` correctly refuses to flag it — seven sentences of
+    real prose dominate — and dropping it would have deleted the answer. But
+    its embedding still carries "Subscribe Subscribe Subscribe", which is noise
+    competing with the meaning, and the chunk ranked below weaker passages
+    because of it.
+
+    So the junk is cut off the front instead. Deliberately conservative:
+
+      * only a LEADING run is touched, never the middle or end, because
+        furniture in the middle of prose is usually a pull-quote or caption
+        that belongs to the article;
+      * it stops at the first sentence-shaped boundary, so at most a short
+        preamble goes;
+      * it gives up entirely if what remains is shorter than MIN_CHARS,
+        because a chunk stripped to nothing is worse than a chunk with a
+        paywall notice on it.
+
+    KNOWN RESIDUE, stated rather than glossed. It cuts after the LAST furniture
+    phrase in the window, so connective filler between that phrase and the
+    article survives: the example above becomes "Now! Get features like The
+    Centre on Thursday told...". That is 61 of 83 junk characters removed, not
+    83. Chasing the last 22 would mean guessing where a sentence "really"
+    starts, and a wrong guess there eats prose — so the residue stays and the
+    prose is safe. Measured by what retrieval returns, not by how tidy the
+    string looks.
+    """
+    body = (text or "").lstrip()
+    if not body:
+        return text or ""
+
+    window = body[:_PREFIX_WINDOW]
+    low = window.lower()
+    if not any(p in low for p in _FURNITURE_PHRASES):
+        return text or ""
+
+    # Find the last furniture phrase inside the window, then cut from the end
+    # of it — everything before is preamble, everything after is the article.
+    cut = 0
+    for p in _FURNITURE_PHRASES:
+        i = low.rfind(p)
+        if i >= 0:
+            cut = max(cut, i + len(p))
+    if not cut:
+        return text or ""
+
+    rest = body[cut:]
+    # Advance to something that reads like the start of a sentence: a capital
+    # letter following a space. Without this the cut can land mid-phrase ("Get
+    # features like") and leave a dangling fragment.
+    m = re.search(r"\s(?=[A-Z])", rest)
+    if m:
+        rest = rest[m.start():]
+    rest = rest.lstrip()
+
+    if len(rest) < MIN_CHARS:
+        return text or ""
+    return rest
+
+
 def chunk_text(text: str) -> list[Chunk]:
-    """Split document text into embeddable chunks. Pure function."""
+    """Split document text into embeddable chunks. Pure function.
+
+    Chunks that are page furniture are dropped rather than embedded: a
+    paywall prompt is not evidence, and letting it compete for a place in the
+    model's context pushes out something that is. See `looks_like_furniture`.
+    A chunk that is MOSTLY prose but carries a furniture preamble keeps its
+    prose and loses the preamble — see `strip_furniture_prefix`.
+    """
     if not text or not text.strip():
         return []
 
@@ -177,5 +357,20 @@ def chunk_text(text: str) -> list[Chunk]:
         # unfindable with no error anywhere.
         if len(t) < MIN_CHARS and len(packed) > 1:
             continue
+        # Furniture is dropped the same way, and with the same exception: if a
+        # document is ENTIRELY furniture there is nothing worth retrieving in
+        # it, and returning its menu would be worse than returning nothing —
+        # the caller sees an empty list and the document simply never competes
+        # for context. `index_corpus` already reports a document that yields
+        # no chunks, so this does not vanish silently.
+        if looks_like_furniture(t) and len(packed) > 1:
+            continue
+        t = strip_furniture_prefix(t)
         chunks.append(Chunk(ordinal=len(chunks), text=t, char_start=a, char_end=b))
+
+    # A single-chunk document that is pure furniture: drop it outright. The
+    # len(packed) > 1 guard above exists to protect genuinely short PROSE, not
+    # to smuggle a lone paywall notice into the index.
+    if len(chunks) == 1 and looks_like_furniture(chunks[0].text):
+        return []
     return chunks

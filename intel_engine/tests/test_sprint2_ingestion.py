@@ -290,12 +290,72 @@ def main() -> int:
 
     # The gate must be disableable, so a bad term list cannot silently empty
     # the corpus.
-    saved = ingest.REQUIRE_ON_TOPIC
+    # Patch the REAL flag, in `admission`. This test previously patched a
+    # re-export on `ingest` and caught the refactor that made it decorative —
+    # assigning to the copy changed nothing — which is why the copy is gone.
+    import admission
+    saved = admission.REQUIRE_ON_TOPIC
     try:
-        ingest.REQUIRE_ON_TOPIC = False
+        admission.REQUIRE_ON_TOPIC = False
         check("gate can be switched off", ingest._validate(off, report) is True)
     finally:
-        ingest.REQUIRE_ON_TOPIC = saved
+        admission.REQUIRE_ON_TOPIC = saved
+    check("ingest exposes no decorative copy of the toggle",
+          not hasattr(ingest, "REQUIRE_ON_TOPIC"),
+          "a flag that looks live but is read from elsewhere is a trap")
+
+    print("\n=== 2b. One admission gate, usable by every write path ===")
+    import admission
+
+    # The point of the module: the research path has ProcessedArticle, the
+    # collection path has RawDocument, and a gate that only accepts one of them
+    # is a gate the other cannot use. That is how /api/run ended up storing
+    # eleven documents of Google JavaScript.
+    good = dict(url="https://x.test/a",
+                title="Samagra Shiksha allocation cleared",
+                content="The scheme was reviewed by officials this week and the "
+                        "allocation was confirmed for all districts in the state "
+                        "before the end of the financial year. Officials said the "
+                        "revised outlay would be shared with the states once the "
+                        "accounts are closed.")
+    v = admission.admit(**good)
+    check("a good document is admitted", bool(v) and v.reason is None)
+    check("the Verdict is truthy when admitted", bool(v) is True)
+
+    cases = [
+        ({**good, "url": ""}, "no_url"),
+        ({**good, "title": ""}, "no_url"),
+        ({**good, "content": "too short"}, "short"),
+        ({**good, "title": "Cricket score today"}, "excluded"),
+        ({**good, "content": 'window.WIZ_global_data = {"a":true,"b":[1,2],'
+                             '"c":{"d":2},"e":function(){}};' * 6}, "not_prose"),
+        ({**good, "title": "Cryo-EM structure of a bacterial toxin",
+          "content": "We report the structure of a bacterial toxin complex "
+                     "resolved by single-particle cryo-electron microscopy. "
+                     "Density maps were refined to 2.8 angstrom resolution and "
+                     "the model explains substrate binding across the pore."},
+         "off_domain"),
+    ]
+    for kwargs, want in cases:
+        v = admission.admit(**kwargs)
+        check(f"rejected as {want}", (not v) and v.reason == want,
+              f"got {v.reason!r}")
+
+    check("every reason it can return is declared",
+          all(r in admission.REASONS for _, r in cases),
+          "an undeclared reason gets no counter and vanishes from the report")
+
+    # Order matters for attribution: a short junk document must be reported as
+    # short, not as off-domain.
+    v = admission.admit(url="https://x.test/b", title="Cryo-EM toxin",
+                        content="short")
+    check("cheap checks win over the topical one", v.reason == "short")
+
+    # Paper and dataset text is composed, not article prose.
+    composed = {**good, "doc_type": "paper",
+                "content": "[Abstract] " + "enrolment literacy curriculum " * 20}
+    check("papers bypass the prose test",
+          bool(admission.admit(**composed)))
 
     # On-domain on purpose: this case isolates the doc_type prose bypass, so it
     # must not also be tripping the topical gate.

@@ -113,16 +113,56 @@ def build_prompt(question: str, ctx: Context) -> str:
     is to report what the supplied passages say, and inviting the model to
     inhabit an expert role invites it to supply expertise the passages do not
     contain.
+
+    WHAT CHANGED, AND WHAT DELIBERATELY DID NOT
+
+    The original refusal rule was one line — "if the passages do not contain
+    enough to answer, reply NOT_IN_CORPUS" — and it was read far too broadly.
+    Measured, reproducibly:
+
+      * "What has happened to the UGC equity regulations?"  -> 3 citations
+      * "hey so whats going on with the ugc equity rules"   -> REFUSED
+
+    Same question, same six passages retrieved both times. The model was
+    declining on the *wording*, not on missing facts. Separately, three of the
+    four failures on the frozen evaluation set were cases where the supporting
+    passage ranked #1 or #2 and the model refused anyway.
+
+    Two causes, both addressed here:
+
+      1. Nothing told the model that an informally worded question is still a
+         real question.
+      2. The rule was ALL-OR-NOTHING. A two-part question with one part
+         supported had no option but to refuse everything, so partial support
+         produced zero output instead of the half that was citable.
+
+    EVERY ANTI-FABRICATION GUARD IS UNCHANGED, and that is the point. Cite
+    every claim, use only real passage numbers, add no outside knowledge. What
+    moved is *when* refusing is correct — narrowed from "not enough to answer"
+    to "nothing bearing on the question" — not whether citations are policed.
+    Loosening a refusal rule is the change most likely to convert a safe miss
+    into a fabrication, so this is gated on the frozen set: a run that
+    introduces a single fabrication is reverted regardless of what else it
+    improves.
     """
     return f"""Answer the question using ONLY the numbered passages below.
 
 Rules:
 - Cite every claim with the passage number it came from, like [1] or [2].
 - Use ONLY numbers that appear below. Never invent a citation number.
-- If the passages do not contain enough to answer, reply with exactly
-  {REFUSAL_MARKER} on the first line, then one sentence naming what is missing.
 - Do not add background knowledge of your own. If it is not in a passage, it
   does not belong in the answer.
+- The question may be loosely or casually worded. Work out what is being asked
+  and answer that. Informal phrasing is not a reason to decline.
+- Answer as much as the passages DO support. If one part of the question is
+  covered and another is not, give the covered part with its citations and add
+  one short sentence saying what the passages do not cover. A partial, cited
+  answer is more useful than no answer.
+- Reply with exactly {REFUSAL_MARKER} on the first line, then one sentence
+  naming what is missing, ONLY when the passages contain nothing at all that
+  bears on the question. Not because the question is vaguely worded, not
+  because its wording differs from the passages, and not because you feel
+  unsure — only because the facts are genuinely absent.
 - Be concise and factual. No preamble, no summary of these instructions.
 
 PASSAGES

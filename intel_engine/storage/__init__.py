@@ -51,6 +51,7 @@ from .repositories import (
     run_history,
     run_finding_rows,
     save_brief,
+    clear_chunks,
     save_chunks,
     save_dataset_version,
     save_evaluation,
@@ -69,7 +70,7 @@ __all__ = [
     # new in Sprint 3 (addendum) — retrieval metadata + retained run metrics
     "record_retrievals", "retrieval_rows", "retrieval_summary", "run_history",
     # new in Sprint 4 — chunking and semantic retrieval
-    "save_chunks", "documents_needing_chunks",
+    "save_chunks", "clear_chunks", "documents_needing_chunks",
     "documents_already_chunked", "embedded_chunks", "chunk_stats",
     # new in Sprint 6 — multi-agent runs and their traces
     "finish_agent_run", "agent_runs",

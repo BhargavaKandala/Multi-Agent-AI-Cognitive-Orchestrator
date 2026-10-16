@@ -29,8 +29,20 @@ def index_document(doc: dict, *, embed: bool = True, model: str | None = None) -
     text = doc.get("content") or ""
     chunks = retrieval.chunk_text(text)
     if not chunks:
+        # CLEAR any chunks this document already had, rather than returning
+        # early and leaving them. `save_chunks` is the only delete-then-insert
+        # site, so skipping it means stale rows survive — and once the chunker
+        # learned to reject page furniture, that is exactly what happened:
+        # eleven documents of pure Google JavaScript yielded zero new chunks,
+        # the write was skipped, and all eleven junk chunks stayed in the index
+        # through a full --reindex. The filter looked like it had done nothing.
+        #
+        # A document that yields nothing worth retrieving must be ABSENT from
+        # the index, not represented by whatever it used to contain.
+        removed = store.clear_chunks(doc["document_id"])
         return {"document_id": doc["document_id"], "chunks": 0, "embedded": 0,
-                "skipped": "no chunkable text"}
+                "removed": removed,
+                "skipped": "no chunkable text (all furniture or too short)"}
 
     rows, embedded = [], 0
     for c in chunks:

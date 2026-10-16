@@ -24,6 +24,7 @@ import xml.etree.ElementTree as ET
 import requests
 from dotenv import load_dotenv
 
+from connectors.base import looks_like_prose
 from schema import ProcessedArticle
 
 load_dotenv()
@@ -79,42 +80,24 @@ _RESOLVED_RE = re.compile(r'https?://(?!news\.google\.com)[^"\\\s]+')
 # Markers of machine output rather than journalism. If the "article body" we
 # extracted is full of these, it is a script or a JSON payload, not prose — and
 # feeding it to the cognitive layer is strictly worse than keeping the headline.
-_CODE_MARKERS = ("window.", "function(", "var ", "();", "{\"", "\":[", "=>", "</script")
-
-# Interstitial walls. These ARE grammatical prose, so the sentence test above
-# passes them — but they are the site talking about itself, not the article. Left
-# unchecked they become the "evidence" for a source whose body we never actually
-# got, which is exactly the failure this guard exists to prevent.
-_WALL_MARKERS = (
-    "javascript must be enabled", "please enable javascript", "enable javascript",
-    "subscribe to continue", "subscribe to read", "for full access",
-    "you have reached your limit", "access denied", "are you a robot",
-    "checking your browser", "verify you are a human", "cookies are disabled",
-)
-
-
-def _looks_like_prose(text: str) -> bool:
-    """True if `text` reads like article prose rather than scraped code/markup.
-
-    A deliberately blunt, deterministic check — this is the Step-2 side of the
-    pipeline, so it must not need a model to decide. Two signals: the density of
-    code punctuation, and whether the text contains normal sentences.
-    """
-    if len(text) < 120:
-        return False
-    sample = text[:2000]
-    if sum(sample.count(m) for m in _CODE_MARKERS) >= 3:
-        return False
-    # A wall message near the top means we got the gate, not the article.
-    opening = sample[:400].lower()
-    if any(marker in opening for marker in _WALL_MARKERS):
-        return False
-    # Prose is mostly letters and spaces; minified JS/JSON is mostly punctuation.
-    letters = sum(c.isalpha() or c.isspace() for c in sample)
-    if letters / len(sample) < 0.75:
-        return False
-    # Real articles have sentences. A JSON blob rarely has ". " followed by a capital.
-    return bool(re.search(r"[.!?]\s+[A-Z]", sample))
+# NOTE: there is no local prose check here any more.
+#
+# `_looks_like_prose` used to live in this file, duplicating
+# `connectors.base.looks_like_prose`. The copies DRIFTED, and the stale one was
+# the dangerous kind of stale: `connectors/base.py` had been fixed to be
+# script-aware, because the original Latin-sentence test
+# (`[.!?]\s+[A-Z]`) silently rejected every Hindi, Gujarati and Bengali
+# document — exactly the primary government sources this project depends on,
+# measured at 16,996 characters of valid Gujarati discarded from one PIB
+# release. That fix never reached the copy here.
+#
+# So on this path a Devanagari article failed the check and the fuller fetched
+# body was discarded, leaving only the short RSS snippet. Proven:
+# connectors.base.looks_like_prose(hindi) is True, the old local copy returned
+# False, and both agreed on English — which is why it went unnoticed.
+#
+# One predicate, imported. A second implementation of a rule is a second place
+# for it to be wrong.
 
 
 def _resolve_google_news(url: str, session: requests.Session) -> str:
@@ -257,7 +240,7 @@ class DataPipeline:
             # actually reads like an article. Without the second test, a scraped
             # page of JavaScript wins on length alone and becomes the "evidence"
             # the whole cognitive layer then reasons over.
-            if body and len(body) > len(art.content) and _looks_like_prose(body):
+            if body and len(body) > len(art.content) and looks_like_prose(body):
                 art.content = body
             # NewsAPI may already have given us an image; don't overwrite it.
             if image and not art.image_url:

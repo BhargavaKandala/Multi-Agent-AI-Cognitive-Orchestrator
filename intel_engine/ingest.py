@@ -25,6 +25,7 @@ import sys
 from dataclasses import dataclass, field
 from datetime import date, timedelta
 
+import admission
 import domain
 import storage
 from connectors import active_connectors, all_connector_specs
@@ -32,7 +33,9 @@ from connectors.base import RawDocument, looks_like_prose
 
 # Minimum body length worth storing. Below this a "document" is a headline, and
 # storing it as evidence is how a model ends up analysing a title.
-MIN_CONTENT_CHARS = 200
+# Re-exported from `admission` so existing callers and tests keep working,
+# but there is only one definition.
+MIN_CONTENT_CHARS = admission.MIN_CONTENT_CHARS
 
 
 @dataclass
@@ -72,48 +75,40 @@ def register_sources() -> dict[str, int]:
     return ids
 
 
-# Whether to require a positive topical match. On by default: a corpus diluted
-# 26% with off-domain material degrades retrieval, produces off-domain claims
-# and poisons the training export. Set INGEST_REQUIRE_ON_TOPIC=0 to collect
-# broadly and filter later.
-REQUIRE_ON_TOPIC = os.getenv("INGEST_REQUIRE_ON_TOPIC", "1") != "0"
+# The topical toggle deliberately does NOT live here any more. It was briefly
+# re-exported from `admission` for compatibility, and a test caught why that is
+# worse than removing it: assigning to a re-exported flag changes nothing,
+# because the gate reads `admission.REQUIRE_ON_TOPIC`. An attribute that looks
+# like a switch and is not one is a trap. Set INGEST_REQUIRE_ON_TOPIC=0 in the
+# environment, or patch `admission.REQUIRE_ON_TOPIC`.
 
 
 def _validate(raw: RawDocument, report: SweepReport) -> bool:
-    """Deterministic admission control. Returns False to drop the document."""
-    if not raw.url or not raw.title:
-        report.rejected_no_url += 1
-        return False
-    if domain.is_excluded(f"{raw.title} {raw.content[:400]}"):
-        report.rejected_excluded += 1
-        return False
-    if len(raw.content or "") < MIN_CONTENT_CHARS:
-        report.rejected_short += 1
-        return False
-    # Dataset catalogue entries and paper abstracts are composed, labelled text
-    # rather than article prose, so the prose test does not apply to them.
-    if raw.doc_type not in ("dataset", "paper") and not looks_like_prose(raw.content):
-        report.rejected_not_prose += 1
-        return False
-    # POSITIVE topical check. `is_excluded` above is a junk filter; this is the
-    # actual "is it about the domain?" test, and ingestion had none — so a
-    # cryo-EM paper, a mangrove ecology study and a Scottish drugs report were
-    # all stored in an education-policy corpus. `/api/run` has a relevance gate;
-    # this path stored whatever the connectors returned.
-    #
-    # Measured before enabling: of 66 usable documents already stored, this
-    # would have rejected 17 (26%), every one of them genuinely off-domain, with
-    # no legitimate document among them.
-    #
-    # Checks the title plus the opening of the body, not the whole text, so a
-    # single passing mention deep in an unrelated paper does not admit it.
-    # LAST deliberately: the checks above are cheaper and more specific, and a
-    # short junk document should be counted as short, not as off-domain.
-    if REQUIRE_ON_TOPIC and not domain.is_on_topic(
-            f"{raw.title} {(raw.content or '')[:600]}"):
-        report.rejected_off_domain += 1
-        return False
-    return True
+    """Deterministic admission control. Returns False to drop the document.
+
+    The rules live in `admission.admit`, not here. This function now only maps
+    the verdict onto this sweep's counters — because the same rules have to
+    apply on the research path too, and when they lived here that path simply
+    did not have them. See `admission` for the three defects that produced.
+    """
+    verdict = admission.admit(url=raw.url, title=raw.title,
+                              content=raw.content, doc_type=raw.doc_type)
+    if verdict:
+        return True
+
+    # One counter per declared reason. A reason with no counter would be
+    # dropped silently from the breakdown, and an unaccounted rejection is
+    # exactly what hid nine off-domain drops on the first gated sweep.
+    counter = {
+        "no_url": "rejected_no_url",
+        "excluded": "rejected_excluded",
+        "short": "rejected_short",
+        "not_prose": "rejected_not_prose",
+        "off_domain": "rejected_off_domain",
+    }.get(verdict.reason)
+    if counter:
+        setattr(report, counter, getattr(report, counter) + 1)
+    return False
 
 
 def sweep(*, since: date | None = None, limit_per_connector: int = 20,

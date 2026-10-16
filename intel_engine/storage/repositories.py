@@ -733,6 +733,20 @@ def record_retrievals(run_id: str, rows: list[dict]) -> int:
     return len(payload)
 
 
+def clear_chunks(document_id: int) -> int:
+    """Delete this document's chunks. Returns how many went.
+
+    Needed because `save_chunks` is the only delete-then-insert site, so a
+    document that now yields NO chunks — all furniture, or too short — would
+    otherwise keep whatever it had before. Re-indexing is supposed to make the
+    index reflect the chunker; without this it only reflects it for documents
+    that still produce something.
+    """
+    with engine().begin() as conn:
+        res = conn.execute(delete(chunks).where(chunks.c.document_id == document_id))
+        return res.rowcount or 0
+
+
 def save_chunks(document_id: int, rows: list[dict]) -> int:
     """Replace this document's chunks with a freshly computed set.
 
