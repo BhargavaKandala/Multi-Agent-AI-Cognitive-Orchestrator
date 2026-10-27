@@ -484,24 +484,59 @@ const Views = (() => {
          not as null, so a plain falsy check lets it through and prints the
          word "None" on screen. */
       const real = v => (v && v !== "None" && v !== "null") ? String(v) : "";
-      const placeOf = p => real(p.city) || real(p.district) || real(p.state)
-                        || real(p.place) || real(p.country) || "unresolved";
 
-      const ranked = points
-        .map(p => ({ label: placeOf(p), value: p.findings || 0,
-                     method: p.extraction_method || "" }))
+      /* A country name is not a place of origin. The extraction model writes
+         `city: "India"` and `state: "India"`, and treating those as a city
+         produced a column of identical "India" bars where specific places were
+         expected. They are an ABSENCE of a place, counted separately and
+         labelled as such, so the reader can see how much of the corpus has no
+         location rather than being told everything happened in India. */
+      const COUNTRY = "india";
+      const specific = v => {
+        const s = real(v);
+        return s && s.toLowerCase() !== COUNTRY ? s : "";
+      };
+      const placeOf = p => specific(p.city) || specific(p.district)
+                        || specific(p.state) || specific(p.place);
+
+      /* Group by label. Without this each row became its own bar, so forty-six
+         country-only rows rendered as forty-six bars all reading "India". */
+      const byPlace = new Map();
+      let unplaced = 0;
+      for (const p of points) {
+        const label = placeOf(p);
+        const n = p.findings || 0;
+        if (!label) { unplaced += n; continue; }
+        byPlace.set(label, (byPlace.get(label) || 0) + n);
+      }
+      const ranked = [...byPlace.entries()]
+        .map(([label, value]) => ({ label, value }))
         .sort((a, b) => b.value - a.value);
 
       host.innerHTML = metrics([
-        { label: "locations", value: num(g.locations || 0) },
-        { label: "with coordinates", value: num(g.with_coordinates || 0) },
-        { label: "distinct markers", value: num(g.distinct_markers || 0) },
+        { label: "named places", value: num(ranked.length) },
+        { label: "claims placed", value: num(ranked.reduce((s, r) => s + r.value, 0)) },
+        { label: "no specific place", value: num(unplaced) },
         { label: "gazetteer places", value: num(gz.places || 0) },
       ]) + panel({
         title: "Claims by place",
-        note: "ranked by how many claims name each place",
-        body: bars(ranked.slice(0, 20)),
-      }) + panel({
+        note: "ranked by how many claims name each place — grouped, so one "
+            + "place appears once",
+        body: ranked.length
+          ? bars(ranked.slice(0, 20))
+          : empty({ title: "Nothing resolved to a specific place yet" }),
+      }) + (unplaced ? panel({
+        title: "Claims with no specific place",
+        note: "counted, not mapped",
+        body: `<div class="prose"><p><strong>${num(unplaced)}</strong> claims
+          name India and nothing narrower, so there is no place of origin to
+          show for them. They are listed here rather than drawn at the
+          country's centroid, because a dot in the middle of the map asserts a
+          location the extraction never found.</p>
+          <p class="muted">This is an extraction limitation, not a display
+          one: the model is asked for country, state, district and city, and
+          for these claims it returned only the country.</p></div>`,
+      }) : "") + panel({
         title: "How precise is it?",
         note: "country-level means the claim named India and nothing narrower",
         body: bars((g.by_specificity || []).map(s => ({

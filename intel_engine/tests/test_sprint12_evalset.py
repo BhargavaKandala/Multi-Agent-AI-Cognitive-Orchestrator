@@ -508,9 +508,30 @@ def main() -> int:
               "evidence, not assertion")
         check("and says how a human can supersede it",
               bool(rat.get("how_to_supersede")))
-        check("the file-level note points at the ratification record",
-              "RATIFIED" in raw_live.get("note", ""),
-              "a reader must not have to find it by accident")
+        # SUBSTRING TRAP, and it bit twice. `"RATIFIED" in note` is True for
+        # "DRAFTED, NOT RATIFIED" — so the guard in the ratify script skipped
+        # updating the note, and this test then passed on the same substring.
+        # The file read "DRAFTED, NOT RATIFIED" while every question was
+        # ratified. Anchor at the start instead, and assert the contradiction
+        # is gone rather than that a word appears somewhere.
+        live_note = raw_live.get("note", "")
+        check("the note STARTS by saying it is ratified",
+              live_note.startswith("RATIFIED"),
+              f"got: {live_note[:44]!r}")
+        check("the note no longer contradicts itself",
+              "NOT RATIFIED" not in live_note,
+              "a file that says both ratified and not ratified is worse than "
+              "one that says neither")
+
+        # `version` is part of the fingerprint, so renaming it invalidates
+        # every recorded result. Briefly changing "v1-draft" to "v1" moved the
+        # fingerprint from 285e4620 to 3583a9e6 and broke comparability with
+        # the committed baseline.
+        check("the version string is unchanged",
+              raw_live.get("version") == "v1-draft",
+              "renaming a ratified set's version discards its history")
+        check("and the file says why it must not be renamed",
+              "fingerprint" in (raw_live.get("version_note") or "").lower())
     else:
         check("an unratified set withholds the headline",
               not live.fully_ratified)

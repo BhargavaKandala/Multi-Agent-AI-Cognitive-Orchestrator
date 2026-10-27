@@ -150,14 +150,40 @@ def geography() -> dict:
         WHERE fl.point IS NOT NULL
         GROUP BY 1,2,3,4,5,6,7,8
         ORDER BY findings DESC""")
+    # A slot counts only if it holds a REAL place name. Two things used to
+    # inflate this badly, and both were measured:
+    #
+    #   * `city = ''` — an empty string is NOT NULL, so it counted as
+    #     city-level precision;
+    #   * `city = 'India'` and `state = 'India'` — the extraction model writes
+    #     the country into the finer slots (19 rows did). A country name in a
+    #     city field is an ABSENCE of a city, so counting it as city-level
+    #     claimed 106 city-level locations when many were the country with no
+    #     finer detail, and the dashboard showed a column of identical "India"
+    #     entries where specific places were expected.
+    #
+    # `NULLIF(TRIM(...), '')` handles the blanks; comparing against `country`
+    # handles the country-name case without hardcoding "India", so this stays
+    # correct if the monitored domain ever moves.
     specificity = _rows("""
-        SELECT CASE WHEN city IS NOT NULL THEN 'city'
-                    WHEN district IS NOT NULL THEN 'district'
-                    WHEN state IS NOT NULL THEN 'state'
-                    WHEN country IS NOT NULL THEN 'country'
-                    ELSE 'none' END AS level,
+        WITH cleaned AS (
+            SELECT country,
+                   NULLIF(TRIM(COALESCE(state, '')), '')    AS state,
+                   NULLIF(TRIM(COALESCE(district, '')), '') AS district,
+                   NULLIF(TRIM(COALESCE(city, '')), '')     AS city
+            FROM finding_locations
+        )
+        SELECT CASE
+                 WHEN city IS NOT NULL
+                      AND lower(city) <> lower(COALESCE(country, '')) THEN 'city'
+                 WHEN district IS NOT NULL
+                      AND lower(district) <> lower(COALESCE(country, '')) THEN 'district'
+                 WHEN state IS NOT NULL
+                      AND lower(state) <> lower(COALESCE(country, '')) THEN 'state'
+                 WHEN country IS NOT NULL THEN 'country'
+                 ELSE 'none' END AS level,
                count(*) AS locations
-        FROM finding_locations GROUP BY 1 ORDER BY 2 DESC""")
+        FROM cleaned GROUP BY 1 ORDER BY 2 DESC""")
     by_method = _rows("""
         SELECT extraction_method, count(*) AS locations,
                count(point) AS with_coordinates

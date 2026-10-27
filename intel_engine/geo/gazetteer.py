@@ -213,12 +213,40 @@ def resolve_row(*, country: str | None = None, state: str | None = None,
 
     Most specific first: a row naming both a city and the country should be
     placed at the city's state, not in the middle of the country.
+
+    A COUNTRY NAME IN A CITY OR STATE SLOT IS NOT A CITY OR A STATE. The
+    extraction model writes `city="India"` and `state="India"` — 19 rows did —
+    and the old loop happily resolved that to the country centroid and then
+    reported the row as CITY-level precision. Two consequences, both measured:
+    the dashboard showed a row of identical "India" entries where specific
+    places were expected, and `by_specificity` claimed 106 city-level
+    locations when many of them were the country with no finer detail at all.
+
+    So a candidate is skipped when it resolves to something broader than the
+    slot it was found in. "India" in the city field is an absence of a city,
+    and the honest result is to fall through to the country — which is then
+    reported as country-level, which is what it is.
     """
-    for candidate in (city, district, state, country):
-        if candidate:
-            place = resolve(candidate)
-            if place is not None:
-                return place
+    # Slot -> the levels that are acceptable answers for that slot. A city slot
+    # may legitimately hold a name the gazetteer knows only as a state (an
+    # extraction calling Delhi a city is not wrong), but never the country.
+    acceptable = {
+        "city": ("city", "district", "state"),
+        "district": ("city", "district", "state"),
+        "state": ("state",),
+        "country": ("country", "state", "city", "district"),
+    }
+    for slot, candidate in (("city", city), ("district", district),
+                            ("state", state), ("country", country)):
+        if not candidate:
+            continue
+        place = resolve(candidate)
+        if place is None:
+            continue
+        if place.level not in acceptable[slot]:
+            # e.g. "India" found in the city slot. Not a city; keep looking.
+            continue
+        return place
     return None
 
 
