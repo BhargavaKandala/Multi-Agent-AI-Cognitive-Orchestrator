@@ -16,6 +16,8 @@ finding; it is a conclusion, and conclusions live in briefs.
 
 from __future__ import annotations
 
+import hashlib
+
 import os
 
 from dotenv import load_dotenv
@@ -76,6 +78,18 @@ Document text:
 {text}
 \"\"\"
 """
+
+
+def prompt_fingerprint() -> str:
+    """Identity of the extraction prompt currently in force.
+
+    Hashed from the template text, so it tracks the prompt automatically. A
+    hand-maintained version number is one `git commit` away from being wrong,
+    and a provenance field that is quietly wrong is worse than one that is
+    absent: it asserts that two claims were made the same way when they were
+    not.
+    """
+    return hashlib.sha256(_PROMPT.encode("utf-8")).hexdigest()[:16]
 
 
 def extract_from_document(*, title: str, source: str, text: str,

@@ -46,6 +46,46 @@ LLM_TEMPERATURE = float(os.getenv("LLM_TEMPERATURE", "0.2"))
 # the extractor is left uncapped by default (0) so its structured JSON is never
 # truncated mid-object. Both are tunable in .env — no code change.
 REASONER_MAX_TOKENS = int(os.getenv("REASONER_MAX_TOKENS", "512"))
+
+# How much of a document a reasoning prompt may carry. THIS is where truncation
+# belongs — not at fetch time.
+#
+# The storage cap used to be 2,000 characters applied when the page was
+# fetched, which meant the rest of the article was never saved at all: 11 of 80
+# stored documents sit pinned at exactly 2000, unrecoverable without
+# re-fetching a page that may have changed. The archive now keeps the whole
+# article (`pipeline._FULLTEXT_CHARS`, 200,000) and the limit applies here,
+# where it actually buys something.
+#
+# 6,000 characters against `num_ctx 4096` tokens: roughly 4 characters per
+# token gives about 16,000 characters of window, so 6,000 of article leaves
+# generous room for the instructions, the visual block and the research notes
+# that share the same prompt. Going to the edge of the window is the dangerous
+# option — an over-long prompt is SILENTLY truncated by the runtime, dropping
+# the tail with no error, which would remove content the answer was told to use.
+#
+# `intelligence.extract` has always capped its own prompt (EXTRACT_CHARS,
+# 4,000); only these reasoning prompts passed `article.content` uncapped, which
+# was harmless at a 2,000-character ceiling and would overflow at 200,000.
+ANALYSIS_CHARS = int(os.getenv("ANALYSIS_CHARS", "6000"))
+
+
+def for_prompt(text: str, limit: int = ANALYSIS_CHARS) -> str:
+    """Trim document text to what a prompt can carry, and say so when trimmed.
+
+    The marker matters: a model handed a silently-cut article can state a
+    conclusion the missing tail contradicts. Telling it the text is incomplete
+    is the difference between a partial answer and a confident wrong one.
+    """
+    body = text or ""
+    if len(body) <= limit:
+        return body
+    return (body[:limit].rstrip()
+            + f"\n\n[TRUNCATED: {len(body):,} characters in the stored "
+              f"document, first {limit:,} shown. Do not assume the remainder "
+              f"agrees with what is above.]")
+
+
 EXTRACTOR_MAX_TOKENS = int(os.getenv("EXTRACTOR_MAX_TOKENS", "0"))
 # The critic emits a short structured verdict, so a cap keeps it snappy without
 # risking truncation of a long answer.
@@ -316,7 +356,7 @@ def research_node(state: EngineState) -> dict:
 
     Article Title: {article.title}
     Source: {article.source}
-    Content: {article.content}
+    Content: {for_prompt(article.content)}
     {_visual_block(state)}"""
 
     # This line is the actual call OUT to the Sarvam LLM over the internet. It
@@ -378,7 +418,7 @@ def analysis_node(state: EngineState) -> dict:
 
     Raw Data:
     Title: {article.title}
-    Content: {article.content}
+    Content: {for_prompt(article.content)}
     {_visual_block(state)}
     Research Insights:
     {insights}

@@ -389,6 +389,15 @@ findings = Table(
     # measurements record their instrument.
     Column("extraction_method", Text, nullable=False),
     Column("extraction_model", Text),
+    # WHICH PROMPT produced it. The model and method were always recorded; the
+    # prompt was not, and the prompt changed — the location instructions were
+    # rewritten after the model was found to answer `country: India` and stop.
+    # Claims from before and after that rewrite differ in quality and were
+    # indistinguishable. A content hash rather than a version number, because a
+    # number has to be remembered and the once it is forgotten the column
+    # asserts a sameness that is not there. NULL means the claim predates
+    # tracking, which is a fact about the claim.
+    Column("prompt_fingerprint", String(16)),
     # SEMANTIC CORROBORATION. `statement_key` requires near-identical wording,
     # and 120 claims across 25 documents produced ZERO matches -- so two sources
     # stating one fact in their own words never corroborated. A vector compares

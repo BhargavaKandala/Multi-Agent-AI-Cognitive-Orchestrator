@@ -45,7 +45,22 @@ _OG_IMG_RE = re.compile(
 )
 # Full-text fetch can be turned off (FETCH_FULLTEXT=0) if a demo needs to be fast.
 _FETCH_FULLTEXT = os.getenv("FETCH_FULLTEXT", "1") != "0"
-_FULLTEXT_CHARS = int(os.getenv("FULLTEXT_CHARS", "2000"))
+
+# STORAGE ceiling, not a model ceiling. This was 2,000 characters, applied at
+# fetch time — so 11 of 80 stored documents sit pinned at exactly 2000 and
+# everything past that point is GONE. Not shortened for a prompt: absent from
+# the database, unrecoverable without re-fetching a page that may have changed
+# or disappeared.
+#
+# The cap existed because analysis is slow on a CPU-pinned model, which is a
+# real constraint — but it is a constraint on what the MODEL reads, not on what
+# the archive keeps. Storage is cheap; a lost source is not. So the archive now
+# keeps the article and the truncation happens where the prompt is built
+# (`engine.ANALYSIS_CHARS`), which is the only place it buys anything.
+#
+# This ceiling stays high rather than unlimited: a pathological page should not
+# put a megabyte of navigation into the corpus. Override with FULLTEXT_CHARS.
+_FULLTEXT_CHARS = int(os.getenv("FULLTEXT_CHARS", "200000"))
 # Regional defaults for Google News. These tune *relevance ranking*, not the
 # topic — the topic always comes from the query. Override via env if needed.
 _GN_HL = os.getenv("GNEWS_HL", "en-IN")
@@ -267,6 +282,10 @@ class DataPipeline:
         paras = [_strip_html(p) for p in _P_RE.findall(resp.text)]
         paras = [p for p in paras if len(p) > 40]
         text = " ".join(paras) if paras else _strip_html(resp.text)
+        # Kept whole, up to the sanity ceiling. Chunking splits long text
+        # properly for retrieval, so a longer document makes the archive MORE
+        # searchable rather than less — the previous cap was costing recall as
+        # well as content.
         return text[:_FULLTEXT_CHARS].strip(), _lead_image(resp.text, resp.url)
 
     # -- Sources -------------------------------------------------------------

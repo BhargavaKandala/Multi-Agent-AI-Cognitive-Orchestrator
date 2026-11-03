@@ -86,3 +86,8 @@ datasets/
 # part worth sharing — commit it deliberately with `git add -f` if you want it
 # reviewed, rather than carrying the whole build directory.
 graphify-out/
+
+# Database dumps from `python -m backup`. Multi-megabyte, contain the entire
+# corpus, and regenerable from the running database — so they are operational
+# artefacts, not history. Keep them off-machine if they matter.
+intel_engine/backups/

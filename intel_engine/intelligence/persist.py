@@ -118,13 +118,28 @@ def resolve_entity(conn, name: str, entity_type: str,
     return entity_id
 
 
+def _current_prompt_fingerprint() -> str | None:
+    """The extraction prompt in force, or None if it cannot be determined.
+
+    Imported lazily to keep `persist` free of a circular dependency on the
+    extractor, and failing to None rather than raising: provenance is valuable
+    but it must never be the reason a validated claim is lost.
+    """
+    try:
+        from .extract import prompt_fingerprint
+        return prompt_fingerprint()
+    except Exception:                                        # noqa: BLE001
+        return None
+
+
 # ---------------------------------------------------------------------------
 # The write path
 # ---------------------------------------------------------------------------
 
 def persist_extraction(result: ExtractionResult, *, document_id: int,
                        run_id: str | None, extraction_model: str,
-                       extraction_method: str = "llm_json_schema"
+                       extraction_method: str = "llm_json_schema",
+                       prompt_fingerprint: str | None = None
                        ) -> PersistReport:
     """Write validated findings, entities, relationships and locations.
 
@@ -153,6 +168,12 @@ def persist_extraction(result: ExtractionResult, *, document_id: int,
                     event_date=f.event_date, confidence=f.confidence,
                     extraction_method=extraction_method,
                     extraction_model=extraction_model,
+                    # Defaults to the prompt currently in force rather than
+                    # NULL: a caller that forgets to pass it would otherwise
+                    # silently create claims indistinguishable from the 351
+                    # that genuinely predate tracking.
+                    prompt_fingerprint=(prompt_fingerprint
+                                        or _current_prompt_fingerprint()),
                 ).returning(findings.c.finding_id)
             ).scalar_one()
             report.findings_written += 1
