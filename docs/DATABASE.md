@@ -1,6 +1,6 @@
 # Database Schema
 
-**PostgreSQL 16 + PostGIS 3.4** · 18 tables · Alembic migrations `0001` → `0009`
+**PostgreSQL 16 + PostGIS 3.4** · 18 tables · Alembic migrations `0001` → `0010`
 
 Run `docker compose up -d` then `python -m alembic upgrade head` from
 `intel_engine/`.
@@ -185,6 +185,21 @@ Run-level consolidated synthesis. Provisioned, written from Sprint 5.
 | `0002` | `published_date`, `licence`, `content_hash` index |
 | `0003` | rename `findings`→`source_analyses`; nine intelligence tables |
 | `0004` | `runs.metrics` JSONB; `retrievals` table — purely additive |
+| `0005` | `chunks.embedding` — 768-dim vectors stored in Postgres |
+| `0006` | `runs.agent_trace` — per-role timing for the multi-agent path |
+| `0007` | `evaluations` table — composite score plus the weights that made it |
+| `0008` | `dataset_versions`; `runs.answer` and `runs.citations` |
+| `0009` | finding embeddings, for the semantic corroboration sweep |
+| `0010` | `findings.prompt_fingerprint` — **which prompt produced this claim** |
+
+**`0010` stores a content hash, not a version number.** A manual
+`prompt_version = 3` has to be remembered, and the one time it is forgotten the
+column asserts a sameness that is not there — worse than absent. A hash of the
+template text cannot be forgotten: it changes when the prompt changes, by
+construction. It is nullable because the 351 claims extracted before it existed
+genuinely do not carry the information, and backfilling them with today's hash
+would be a lie about when they were made. Current split: **351 NULL, 14 with
+`0923052caf783094`.**
 
 **`0003` is hand-written.** `alembic revision --autogenerate` proposed altering
 `findings` in place — adding the claim columns and dropping `notes`/`brief`/

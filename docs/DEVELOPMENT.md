@@ -7,11 +7,12 @@
 Written tersely on purpose — each line is a fact you need before the thing runs,
 not a tour.
 
-**The project.** You're building an autonomous research-intelligence platform;
-all ten sprints now have code, 506 tests pass across nine suites, and everything
-is committed and pushed. The archive is the binding constraint: 42 documents
-capped at 2,000 characters each, which is what blocks the map and the
-fine-tuning run. Next session: grow the corpus with `ingest --limit 20`.
+**The project.** A domain research-intelligence platform — not an autonomous
+one; it runs when you run it. All twelve sprints have code, **856 checks pass
+across eleven suites** (plus 20 frontend checks needing Node), and everything
+is committed. The archive holds 83 documents and 365 claims. The binding
+constraint is no longer corpus size: it is **measurement and over-refusal**.
+See `docs/STATE.md §6` for the current next action.
 
 **Runtime.** Python 3.12 with the venv at `intel_engine/venv`; Windows with
 PowerShell as the shell (the Bash tool takes POSIX syntax, PowerShell does not —
@@ -28,7 +29,7 @@ the run; that is not a preference, it is the constraint everything else routes
 around. Build them from the Modelfiles below — the stock variants will crash.
 
 **Database.** PostgreSQL 16 with PostGIS 3.4, in Docker, 18 tables, migrations
-`0001` → `0008`. Run `alembic upgrade head` before the server; it is idempotent
+`0001` → `0010`. Run `alembic upgrade head` before the server; it is idempotent
 and safe every time. Data lives in a named Docker volume
 (`docker volume ls` to find it — the name is derived from the project folder),
 so stopping or even removing the container loses nothing.

@@ -26,29 +26,34 @@ oversold.
 judgement — all three documented in `docs/STATE.md`. Branch
 `sprint-3-intelligence`; `main` holds the older stable v1.0.2 demo.
 
+*Measured against the running stack on 2026-12-08.*
+
 | What | Where it stands |
 |---|---|
-| Storage | PostgreSQL 16 + PostGIS, 18 tables, 9 migrations |
+| Storage | PostgreSQL 16 + PostGIS, 18 tables, 10 migrations |
 | Sources | News, government portals, government PDF reports, research papers |
-| Knowledge | 80 documents · **351 structured claims** · 160 organisations and people |
-| Search | Keyword **and** meaning-based, over 139 indexed text chunks |
+| Knowledge | 83 documents · **365 structured claims** · 163 organisations and people |
+| Search | Keyword **and** meaning-based, over 118 indexed text chunks |
 | Agents | 5 specialised roles; 2 of them use no AI at all |
 | Quality | every agent run graded deterministically; scores stored and plottable |
-| Geography | real gazetteer; **135 of 155 places located**, 15 state-level, 96 city-level |
+| Geography | real gazetteer; **145 of 168 places located**, 20 state-level, 73 city-level |
 | Dataset | versioned export, declared quality floor; 41 documents clear it — below the 50 needed to split |
-| **Evaluation** | **14 frozen questions: 10 passed, 4 of 4 refusals correct, 0 fabrications, 0 wrong answers** |
-| Tests | **804 automated checks**, all passing, none of which call an AI model |
+| **Evaluation** | **14 frozen questions, ratified: score 0.7143 — 10 passed, 4 of 4 refusals correct, 0 fabrications, 0 wrong answers** |
+| Tests | **856 automated checks**, all passing, none of which call an AI model |
 
 ---
 
 ## Documentation
 
-Twelve files is a lot. **Pick by what you are trying to do**, rather than
+Fourteen files is a lot — start with `COMPLETE_DOCUMENTATION.md`, which is the one that
+ties them together. Otherwise **pick by what you are trying to do**, rather than
 reading them in order:
 
 | If you want to… | Read |
 |---|---|
+| **understand the whole project** | [`COMPLETE_DOCUMENTATION.md`](COMPLETE_DOCUMENTATION.md) — the single complete reference |
 | **show this to someone** | [`PRESENTING.md`](PRESENTING.md) — a step-by-step script for a live demo |
+| **watch it work** | [`VIDEO_SCRIPT.md`](VIDEO_SCRIPT.md) — three recorded clips of the real system, with the voiceover |
 | **report a week's progress** | [`reports/2026-10-12-weekly-report.md`](reports/2026-10-12-weekly-report.md) — plain English, with the measured numbers |
 | **pick the work back up** | [`docs/STATE.md`](docs/STATE.md) — current state, weaknesses, next action |
 | **understand the code** | [`explanation.md`](explanation.md) — what every file does |
@@ -58,6 +63,8 @@ Everything else is reference:
 
 | File | What it is |
 |---|---|
+| [`COMPLETE_DOCUMENTATION.md`](COMPLETE_DOCUMENTATION.md) | **the complete reference** — architecture, modules, data model, API, evaluation, limits |
+| [`VIDEO_SCRIPT.md`](VIDEO_SCRIPT.md) | the recorded demo clips and what to say over them |
 | [`docs/STATE.md`](docs/STATE.md) | **the resume point** — current state, weaknesses, next step |
 | [`documentation.md`](documentation.md) | plain-English story of how the project got here |
 | [`explanation.md`](explanation.md) | plain-English tour of every file and what it does |
@@ -109,8 +116,11 @@ pip install -r ../requirements.txt
 
 **2. Build the AI models**
 
-They all run on your own machine. Nothing is sent to the internet to be thought
-about.
+They run on your own machine. One qualification, because it matters when you
+describe the project: extraction, planning, embedding and vision are local,
+always — but the *reasoner* has a configured hosted fallback
+(`REASONER_FALLBACK_PROVIDER=sarvam`) that fires **only if the local reasoner
+call raises**. Empty that variable to make the system strictly local.
 
 ```bash
 ollama pull llama3
@@ -219,7 +229,7 @@ flowchart TD
         FT["finetune/<br/>harness, never run"]
     end
 
-    DB[("storage/<br/>PostgreSQL + PostGIS<br/>18 tables · migrations 0001-0009")]
+    DB[("storage/<br/>PostgreSQL + PostGIS<br/>18 tables · migrations 0001-0010")]
     API["api.py<br/>the only way in"]
 
     NEWS --> CONN
@@ -324,6 +334,8 @@ when the archive does not support an answer, saying so is a successful outcome.
 ```
 intel_engine/
   api.py              the only way into the engine; all requests pass through here
+  admission.py        the single gate every document passes before it is stored
+  backup.py           pg_dump / verify / restore of the knowledge base
   domain.py           the subject being monitored, AND the topical gate — change
                       the subject here and nowhere else
   engine.py           reads and analyses one article, with a critic checking it;
@@ -353,8 +365,8 @@ intel_engine/
   dataset/            versioned training export with a declared quality floor
   finetune/           the fine-tuning harness — built, tested, never run
   storage/            the only place that writes SQL; engine() is the single seam
-  migrations/         versioned database changes (0001 → 0009)
-  tests/              eleven suites, 806 checks, none of which call a model
+  migrations/         versioned database changes (0001 → 0010)
+  tests/              eleven suites, 856 checks, none of which call a model
   static/             the dashboard (no build step, no dependencies)
 
   store.py            LEGACY v1 SQLite store — kept only for the v1→v2 migration
@@ -371,28 +383,28 @@ docker-compose.yml    the database container
 ## Testing
 
 Eleven suites, run as plain scripts. Each exits non-zero if anything fails.
-**804 checks total.**
+**856 checks total**, verified passing on 2026-12-08.
 
 ```bash
 cd intel_engine
-venv\Scripts\python.exe -m tests.test_sprint1_storage       #  31 checks
-venv\Scripts\python.exe -m tests.test_sprint2_ingestion     #  73 checks
+venv\Scripts\python.exe -m tests.test_sprint1_storage       #  49 checks
+venv\Scripts\python.exe -m tests.test_sprint2_ingestion     #  85 checks
 venv\Scripts\python.exe -m tests.test_sprint3_intelligence  #  81 checks
-venv\Scripts\python.exe -m tests.test_sprint4_retrieval     #  73 checks
+venv\Scripts\python.exe -m tests.test_sprint4_retrieval     #  86 checks
 venv\Scripts\python.exe -m tests.test_sprint6_agents        #  52 checks
 venv\Scripts\python.exe -m tests.test_sprint7_scoring       #  45 checks
 venv\Scripts\python.exe -m tests.test_sprint8_geo_analytics #  46 checks
 venv\Scripts\python.exe -m tests.test_sprint9_dataset       # 201 checks
 venv\Scripts\python.exe -m tests.test_sprint10_finetune     #  65 checks
 venv\Scripts\python.exe -m tests.test_sprint11_semantic     #  43 checks
-venv\Scripts\python.exe -m tests.test_sprint12_evalset      #  94 checks
+venv\Scripts\python.exe -m tests.test_sprint12_evalset      # 103 checks
 ```
 
 Sprint 9's count moves with the corpus — it asserts per exported example — so
 the total is not a constant. Worth knowing before reading a change in it as a
 regression.
 
-There is also one **frontend** suite, kept out of the 806 on purpose because it
+There is also one **frontend** suite, kept out of the 856 on purpose because it
 needs Node and the Python suites do not — a test count that silently depends on
 a toolchain some clones lack is a number that lies:
 
@@ -419,7 +431,7 @@ Last full verification — every line below is actual output, not an estimate:
 
 | Check | Result |
 |---|---|
-| 11 test suites | **806 checks, 0 failures** |
+| 11 test suites | **856 checks, 0 failures** |
 | Database | healthy, migrations at head |
 | Dashboard, `/docs`, `/api/health` | HTTP 200 |
 | All 23 GET routes | 200 (`/api/search` correctly 422 without its `q`) |
@@ -448,7 +460,7 @@ Last full verification — every line below is actual output, not an estimate:
 
 - **Cross-checking between sources does not work, and "too little data" is no
   longer the reason.** That was the explanation for weeks and it was wrong.
-  With 351 claims the deterministic path still finds nothing, because it
+  With 365 claims the deterministic path still finds nothing, because it
   matches claims by *wording*. The obvious fix — compare meaning with the
   embedding model — was built, measured, and **does not work either**: a wrong
   match scored 0.942 against a genuinely matching pair's 0.937, so the wrong
@@ -460,14 +472,27 @@ Last full verification — every line below is actual output, not an estimate:
   a genuine retrieval miss at rank 38. Deliberately not tuned yet — loosening a
   refusal rule is the change most likely to turn cautious misses into
   fabrications, and the 0-fabrication result above is what would be risked.
-- **The evaluation set is drafted, not ratified.** Until a human agrees the
-  expected answers, the harness withholds any headline score on purpose.
+- **The evaluation set is ratified, but not independently.** All 14 questions
+  carry `ratified: true` as of 2026-10-16 and the harness now reports **0.7143**
+  — but it was ratified by the assistant on instruction, **not by human review**,
+  and the `ratification` block in `data/evalset_v1.json` says so in its own
+  words. What was independently checkable *was* checked against the corpus: every
+  refusal question is genuinely unanswerable and every failing question's
+  expectations are achievable. Quote the score as "0.7143, self-ratified".
 - **Confidence scores rank things; they are not probabilities.** Do not present
   them as percentages.
-- **Only the first 2,000 characters of each document are kept.** A speed setting
-  made necessary by processor-only inference, now limiting quality everywhere
-  downstream. See the GPU section below — this is the cheapest thing a GPU buys
-  back.
+- **Truncation moved, and the old limit left scars.** Documents are no longer
+  capped at 2,000 characters when stored (`FULLTEXT_CHARS` is now 200,000); the
+  cut happens at the prompt instead (`ANALYSIS_CHARS` 6,000, `EXTRACT_CHARS`
+  4,000), where it actually buys speed. But **11 of 83 stored documents are
+  still pinned at exactly 2,000 characters** from the old behaviour, and the
+  rest of those articles was never saved — recovering them means re-fetching
+  pages that may since have changed.
+- **Alias collapsing has never fired on real data.** 163 entities, 163 aliases,
+  0 collapsed. The normaliser is tested, but no two surface forms in this corpus
+  have yet resolved to one record.
+- **Off-domain drift still gets through.** `OpenAI`, `Jakarta`, `Japan` and a
+  plant species typed as an organisation are all in the entity table today.
 - **Locations are model-derived.** Coordinates come from a real gazetteer, but
   what to look up is extracted by a model, and it sometimes offers non-places
   ("NIRF Top Hundred") which fall back to a country centroid.
@@ -513,7 +538,7 @@ this hardware. They are reasoned from how the work splits between reading a
 prompt and writing an answer.
 
 The important asymmetry: this system is **prompt-heavy and output-light**. It
-feeds a model ~2,000 characters of document and asks for a short block of JSON,
+feeds a model a few thousand characters of document and asks for a short block of JSON,
 or six passages and asks for a paragraph. Reading a prompt parallelises almost
 perfectly on a GPU (roughly 20–50× over a CPU); writing tokens does not
 (roughly 5–10×). So the gain lands where this project spends its time.
@@ -550,17 +575,19 @@ not merely slow:
    be proven rather than asserted — and **what that improvement would be is
    unknown**, because it has not been measured. No percentage is offered here
    for that reason.
-2. **Removing the 2,000-character cap.** Documents are truncated because long
-   prompts are slow on a CPU. Lifting it means claims extracted from whole
-   documents instead of opening paragraphs — more claims, and better ones. This
-   is probably the single largest quality gain available, and it is a one-line
-   change *given the hardware*.
+2. **Raising `ANALYSIS_CHARS` above 6,000.** The storage cap is already gone —
+   whole articles are kept now — but reasoning prompts still carry only the
+   first 6,000 characters, because long prompts are slow on a CPU. Lifting it
+   means claims extracted from whole documents instead of opening sections:
+   more claims, and better ones. This is probably the single largest quality
+   gain available, and it is one environment variable *given the hardware*.
 3. **Larger models.** 8B is the practical ceiling now. A 24 GB card runs 14B–32B
    comfortably; 48 GB runs a 70B at 4-bit. Extraction quality and the
    over-refusal problem are both plausibly model-capacity problems — though that
    is a hypothesis the evaluation set now exists to test, not a conclusion.
-4. **Cross-encoder reranking.** The one retrieval miss sits at rank 38 of 139.
-   A reranker over the top 50 is the standard fix and is far too slow on a CPU.
+4. **Cross-encoder reranking.** The one retrieval miss sits at rank 38 against
+   `top_k=6`. A reranker over the top 50 is the standard fix and is far too
+   slow on a CPU.
 5. **Genuinely parallel agents.** The five agents currently achieve 1.65×
    because they contend for one CPU-pinned model. With batched serving they
    would overlap properly.
@@ -588,7 +615,7 @@ On a GPU, these would be better:
   `json_schema`-structured output; on a GPU, enforcing the grammar is nearly
   free, which would push the 0.67 schema-validity baseline toward 1.0.
 - **Flash Attention 2**, which mostly matters once prompts get long — i.e.
-  immediately after the 2,000-character cap comes off.
+  immediately after `ANALYSIS_CHARS` is raised.
 
 ### The honest bottom line
 

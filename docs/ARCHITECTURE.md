@@ -1,7 +1,12 @@
 # Architecture
 
-**Current state:** v2 Sprint 6 — multi-agent research over a persistent intelligence layer
+**Current state:** v2 Sprint 12 — multi-agent research over a persistent
+intelligence layer, measured against a frozen evaluation set
 **Branch:** `sprint-3-intelligence` · **Stable demo:** `main` (v1.0.2)
+**Verified:** 2026-12-08
+
+*The prose-level companion to this file is
+[`../COMPLETE_DOCUMENTATION.md`](../COMPLETE_DOCUMENTATION.md).*
 
 ---
 
@@ -153,9 +158,17 @@ intel_engine/
     repositories.py   the only module that writes SQL
     migrate_sqlite.py one-time v1 import
 
+  geo/                gazetteer lookup + coordinate backfill — NO MODEL
+  analytics/          read-only SQL behind the dashboard — NO MODEL
+  evalset/            the 14 frozen questions, scorer, diagnose, review
+  dataset/            versioned training export with a declared quality floor
+  finetune/           the fine-tuning harness — built, tested, never run
+  admission.py        the ONE gate every document passes before storage
+  backup.py           pg_dump / verify / restore
+
   static/             zero-dependency dashboard (ui.js / views.js / app.js)
-  migrations/         Alembic, 0001 → 0006
-  tests/              five executable suites (Sprint 4 covers 4 and 5)
+  migrations/         Alembic, 0001 → 0010
+  tests/              eleven executable Python suites (856 checks) + 1 Node suite
 ```
 
 ---
@@ -173,7 +186,11 @@ Five roles, each on the smallest model that does its job. Published by
 | VLM 1.8B | lead-image evidence | `moondream-cpu` | describing a photo is easier than reasoning about one |
 | Embedder 137M | semantic retrieval | `nomic-embed-cpu` | 768-dim; stock variant crashes the runner, must be CPU-pinned |
 
-All local, CPU-pinned, one Ollama daemon, one wire format.
+All local, CPU-pinned, one Ollama daemon, one wire format — with one
+qualification. The **reasoner** has a configured hosted fallback
+(`REASONER_FALLBACK_PROVIDER=sarvam`, `sarvam-30b`) that fires only if the
+local reasoner call raises. Extraction, planning, embedding and vision never
+leave the machine. Empty that variable for a strictly local deployment.
 
 ---
 
@@ -184,22 +201,24 @@ Stated explicitly so nothing here is mistaken for a capability:
 * **RAG inside the run loop** — `POST /api/ask` answers from the accumulated
   corpus, but `/api/run` still reasons only over the articles it fetched. Wiring
   corpus retrieval into the run's own analysis is not done.
-* **Geography** — `finding_locations` stores administrative names and a PostGIS
-  point column; **no gazetteer, no coordinates, no map**. Locations are
-  model-derived and labelled as such. The Regions route says so.
 * **Jev provider** — see `docs/DECISION_LAYER.md §7`.
-* **Quality / reward scoring** — Sprint 7.
 * **Multi-agent decomposition inside `/api/run`** — `POST /api/research` is the
   five-role pipeline, but `/api/run` still uses the v1 two-node graph over
   freshly fetched articles. Unifying them is deliberately not done: the agent
   fan-out is affordable only over the indexed corpus.
-* **Evidence that the system is improving** — the *instrumentation* now exists
-  (`retrievals`, `runs.metrics`, `/api/metrics/trend`), but a trend across runs
-  that asked different questions is not a controlled comparison. A frozen
-  evaluation set is what would license the claim, and it is Sprint 9. Nothing in
-  this system trains or fine-tunes: model weights are fixed local files, so the
-  system improves by corpus growth and tuning, never by the model learning.
-  See `DEMO_RUNBOOK.md §2`.
+* **The fine-tuning run** — the Sprint 10 harness is built and tested and has
+  never executed. Nothing in this system trains or fine-tunes: model weights
+  are fixed local files, so the system improves by corpus growth and tuning,
+  never by the model learning.
+* **Corroboration that fires** — neither the wording-based nor the
+  meaning-based path produces a single corroborated claim.
+  `claims_with_multiple_sources` is 0. The semantic path was measured and found
+  non-separable, and is wired to nothing. See `../COMPLETE_DOCUMENTATION.md §13`.
+
+**Now implemented, and previously listed here as missing:** geography (Sprint 8
+built the gazetteer, the coordinates and the map — 145 of 168 locations placed)
+and quality/reward scoring (Sprint 7). A controlled measure of improvement also
+exists now: the frozen evaluation set, Sprint 12.
 
 ---
 

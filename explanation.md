@@ -7,7 +7,7 @@ the next one, and where the AI is and is not involved.
 No jargon without an explanation. If you want the precise version instead, see
 `docs/ARCHITECTURE.md`.
 
-*Current as of 2026-10-02, Sprint 6 of 10.*
+*Current as of 2026-12-08, Sprint 12 of 12.*
 
 ---
 
@@ -45,6 +45,21 @@ both crawl.
 Education policy in India, today. One file, so changing the subject does not mean
 hunting through the code.
 
+### `admission.py` — the one gate every document must pass
+**No AI.** Before anything is stored, one function decides whether to keep it:
+has it a URL and a title, is it long enough, is it actually prose rather than a
+page of JavaScript, and is it about the monitored subject?
+
+It exists because the same defect shipped three times. `/api/run` had a
+relevance gate and `ingest.py` had none, so a quarter of the archive turned out
+to be off-domain. Then `ingest.py` grew a full battery and `/api/run` still had
+none, so eleven documents of Google's minified JavaScript were stored as
+article text. Then `pipeline.py`'s private copy of the prose test drifted from
+the fixed one and silently rejected every Hindi, Gujarati and Bengali document
+— the primary sources this project is built on. **There was no one place a
+document had to pass through, so every new write path started life with no
+guard.** Now there is one.
+
 ### `static/` — the dashboard
 `index.html`, `styles.css`, `app.js`, `ui.js`, `views.js`. Plain JavaScript, no
 build step, no downloads. It only talks HTTP to `api.py`, so it holds no logic of
@@ -62,9 +77,15 @@ search terms. You never supply keywords.
 
 ### `pipeline.py` — fetch the news
 **No AI.** Calls the news sources and pulls back candidate articles. Also holds
-the setting that caps how much of each article is kept — currently the first
-2,000 characters, which is the single biggest limit on quality in the whole
-system.
+`FULLTEXT_CHARS`, the cap on how much of each article is **stored** — now
+200,000 characters, i.e. effectively the whole thing.
+
+It used to be 2,000, applied at fetch time, which meant the rest of every
+article was never saved at all. The cap now lives where it actually buys
+something: `ANALYSIS_CHARS` (6,000) limits what a reasoning prompt may carry,
+and `EXTRACT_CHARS` (4,000) limits the extraction prompt. That prompt limit is
+the biggest remaining quality constraint. **11 documents stored under the old
+rule are still stuck at exactly 2,000 characters.**
 
 ### `relevance.py` — throw out the obviously wrong ones
 **No AI.** Scores each candidate against the plan using fixed rules and drops the
@@ -202,20 +223,93 @@ narrow roles each do one job.
 
 ---
 
+## Grading, geography, and measuring whether any of it works
+
+Everything in this section was built after the three paths above, and all of it
+is **deterministic** — none of it asks a model.
+
+### `agents/scoring.py` and `agents/revision.py` — grade every run
+**No AI.** Four sub-scores — are the citations valid, is it well sourced, did it
+cover the question, how much evidence is behind it — combine into one composite,
+stored with the weights that produced it. Asking a model "how good was that?"
+would just be another generated paragraph, and a chart built on one plots noise.
+
+`revision.py` lets a poor run try again, bounded three ways: a hard cap on
+passes, only certain defect types are retryable, and **a revision that does not
+improve the score is thrown away**. Without that last rule the loop is a random
+walk with a hopeful name.
+
+It grades *sourcing, not truth*. A confidently wrong claim with a real citation
+scores well.
+
+### `geo/` — put claims on a map
+**No AI.** A lookup table of Indian states, union territories and cities,
+including former names, because a 2016 circular saying "Orissa" means the same
+place as a 2024 one saying "Odisha". Coordinates **must** come from a lookup: a
+model asked for a latitude returns a plausible number, which is wrong and
+confident.
+
+What the model still decides is *which place name to look up*, and it sometimes
+offers things that are not places — "NIRF Top Hundred", or the literal word
+"None". Those fall back to the centre of the country rather than being invented.
+
+### `analytics/` — the numbers behind the dashboard
+**No AI.** Every figure is a SQL aggregate, so each one can be checked against
+the query that produced it, and every proportion ships with its denominator —
+"60% government sources" over five documents is true and useless.
+
+### `evalset/` — fourteen questions that cannot be quietly edited
+**No AI in the scoring.** A fixed set of questions with agreed answers, locked
+with a checksum, so a question cannot be reworded after seeing it fail and the
+score then called an improvement. Four of the fourteen are questions the system
+*should refuse*.
+
+`run` asks them, `score` marks them, `diagnose` says whether a failure was the
+search or the prompt, and `review` prints a worksheet for a human to agree or
+overrule each expectation.
+
+### `dataset/` — a versioned training export
+**No AI.** Turns accumulated research into a training file plus a card
+describing it, with a content hash, so two exports with the same hash are
+provably the same data. It splits **by document, never by example**: several
+examples come from one document, and splitting per example puts the same source
+text on both sides of the train/test line, producing a score that means nothing.
+Below 20 documents or 50 examples it refuses to split at all and says why.
+
+### `finetune/` — the experiment that cannot run here
+Built, tested, **never executed** — training needs a graphics card this machine
+does not have, and `preflight` says so rather than failing mysteriously. It
+separates *blockers* (it cannot run) from *invalidators* (it can run and the
+answer would be meaningless), because the second is the dangerous one: nothing
+stops it, it finishes, it prints a number, and the number is noise.
+
+### `backup.py` — because it all lives in one container
+Writes, lists, verifies and restores a database dump. `--verify` exists because
+**a backup that has never been restored is a guess.** Secrets and the models are
+deliberately not included: one must not be copied, the other can be downloaded
+again.
+
+---
+
 ## Storing everything
 
 ### `storage/`
 - `db.py` — the database connection, with error messages that tell you what to do
-- `models.py` — all 18 tables
+- `models.py` — all 18 tables (`psql` lists 22; three belong to PostGIS and one
+  to the migration tool)
 - `repositories.py` — **the only file allowed to write SQL**, so queries cannot
   get scattered across the project
 - `migrate_sqlite.py` — a one-off import of the old data
 
 ### `migrations/`
-Versioned database changes, `0001` through `0006`. Each one can be undone. One of
+Versioned database changes, `0001` through `0010`. Each one can be undone. One of
 them (`0003`) was written by hand because the automatic tool would have destroyed
 46 rows of real analysis — it saw one table changing shape when actually a table
 was being renamed and a new one created.
+
+The most recent, `0010`, records **which prompt produced each claim**, as a
+hash of the prompt text rather than a version number — a version number has to
+be remembered, and the one time it is forgotten the column starts lying.
 
 ### The important bit about the tables
 The column linking a fact to its source document **cannot be empty**. There is no
@@ -227,7 +321,8 @@ That is enforced by the database, not by careful programming.
 ## Checking it works
 
 ### `tests/`
-Five suites, 293 checks, run as plain scripts.
+Eleven Python suites, **856 checks**, run as plain scripts — plus one frontend
+suite (20 checks) that needs Node and is counted separately.
 
 **No test calls an AI model.** Anything a model would decide is replaced with a
 fixed value, so a test never changes its verdict based on what a model happened
@@ -251,6 +346,7 @@ to produce that day.
 
 | If you want | Read |
 |---|---|
+| The complete reference in one file | `COMPLETE_DOCUMENTATION.md` |
 | Where the project stands right now | `docs/STATE.md` |
 | The story of how it got here | `documentation.md` |
 | How to run and demo it, and what to learn | `DEMO_RUNBOOK.md` |

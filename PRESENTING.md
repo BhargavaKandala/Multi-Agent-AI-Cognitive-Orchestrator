@@ -52,7 +52,7 @@ venv\Scripts\python.exe -m evalset.run --limit 1
 
 **Step 5 — open http://127.0.0.1:8000** and confirm the dashboard loads.
 
-**Step 6 — run the test suite once**, so you can say "all 806 tests pass" and
+**Step 6 — run the test suite once**, so you can say "all 856 tests pass" and
 know it is true today, not just last week:
 
 ```bash
@@ -128,19 +128,30 @@ If you only get one point across in the entire meeting, make it this one.
 Back in the second PowerShell window:
 
 ```bash
-venv\Scripts\python.exe -m evalset.review --unratified
+venv\Scripts\python.exe -m evalset.review
 ```
 
 This prints every test question, what the system actually answered, and what it
 was marked wrong on. Scroll through two or three. Say:
 
 > "The question set is locked with a checksum, so I cannot quietly edit a
-> question after seeing it fail and then claim the score improved. And the
-> system refuses to report an overall score at all until someone has agreed
-> the expected answers — which is the next thing I need from you."
+> question after seeing it fail and then claim the score improved. It scores
+> **0.7143** — ten of fourteen."
 
-That last sentence turns "incomplete" into "I need a decision from you", which
-is a much better position to be in.
+Then volunteer the caveat **before you are asked for it**, because it is the
+part that makes the number trustworthy:
+
+> "One thing I want to be straight about. The set is marked ratified, but it
+> was ratified by me, not by an independent reviewer — and the file records
+> that in its own words rather than letting the flag imply more than it
+> should. What *is* independently checked is that every refusal question is
+> genuinely unanswerable from the corpus, and every question I failed was one
+> I could have passed. So no question is unfair and none was reworded to
+> flatter the score. Someone else agreeing the expectations is the thing I
+> still want from you."
+
+That turns a weakness into a specific request, which is a much better position
+to be in than either hiding it or over-claiming.
 
 ### Part D — show what is broken, on purpose (2 min)
 
@@ -156,7 +167,9 @@ Say:
 > search miss at rank 38. I have deliberately not adjusted the refusal
 > instruction yet, because loosening it is the change most likely to turn
 > those four cautious misses into four invented answers. I want the question
-> set agreed first so I can prove which way the trade went."
+> set agreed first so I can prove which way the trade went. I did try once
+> already, and it made things worse — passes went from ten to eight — so I
+> reverted it and kept the measurement."
 
 Volunteering a weakness *with a diagnosis and a reason for not fixing it yet*
 reads as engineering judgement. Hiding it reads as not knowing.
@@ -193,9 +206,10 @@ abuot"* still answered with two citations.
 
 **"How do you know it works?"**
 > Fourteen fixed questions, locked by checksum, with the results committed to
-> the repository. Ten passed, zero fabrications, zero wrong answers. Plus 806
-> automated tests, none of which call an AI model — so a test never changes
-> its verdict based on what a model happened to say that day.
+> the repository. Ten of fourteen passed — 0.7143 — with zero fabrications and
+> zero wrong answers. Plus 856 automated tests, none of which call an AI model
+> — so a test never changes its verdict based on what a model happened to say
+> that day.
 
 **"Why is it so slow?"**
 > Every model is pinned to the processor, because the graphics driver on this
@@ -248,6 +262,8 @@ Then the line that matters:
 | File | What it is |
 |---|---|
 | **`reports/2026-10-12-weekly-report.md`** | **Send this one.** Last week's work, plain English, with the numbers and the honest completion estimate. |
+| `COMPLETE_DOCUMENTATION.md` | The complete reference, if they want one file that covers everything |
+| `VIDEO_SCRIPT.md` + `docs/demo/*.gif` | Three recorded clips of the real system, if the meeting is remote or the stack is down |
 | `README.md` | Project overview, how to run it, and the GPU analysis |
 | `documentation.md` | Plain-English architecture, for a deeper read |
 | `explanation.md` | What every file does — read this yourself before the meeting |
@@ -273,9 +289,12 @@ If they want to run it themselves: `README.md`.
 - Quote confidence scores as percentages. They rank things; they are not
   probabilities.
 - Claim the fine-tuning works. It has never run.
-- Present the provisional 71% pass rate as a result. The system itself refuses
-  to, because the question set is not yet agreed — so quoting it would
-  contradict your own tooling.
+- Quote 0.7143 without the provenance caveat. The set is self-ratified, the
+  file says so, and someone who discovers that for themselves will discount
+  everything else you said.
+- Show the **Sources** view. Its document counts are inflated by a join bug
+  (News aggregate reads 209 documents against a corpus of 83). The claim
+  counts beside them are right, but do not invite the question.
 
 ---
 
@@ -290,5 +309,7 @@ If they want to run it themselves: `README.md`.
 | A question returns nothing | Say so, and move on. Refusing is in-character for this system; pretending otherwise is not. |
 
 Final thought: if the demo breaks, the measured results in the weekly report
-are still true and still committed to the repository. A broken demo is an
-inconvenience, not a lost meeting.
+are still true and still committed to the repository — and
+`docs/demo/demo-2-refusal.gif` is a recording of the real system doing the one
+thing you most want to show. A broken demo is an inconvenience, not a lost
+meeting.

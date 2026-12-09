@@ -7,7 +7,11 @@ read this first and nothing else.
 `CONTEXT.md` is history. `ARCHITECTURE_EVOLUTION.md` is the plan. **This file is
 the present tense.**
 
-*Last verified: 2026-10-02, against a running stack.*
+*Last verified: 2026-12-08, against a running stack.*
+
+*For the complete reference — architecture, modules, API, data model,
+evaluation — see [`../COMPLETE_DOCUMENTATION.md`](../COMPLETE_DOCUMENTATION.md). This file stays
+short on purpose: it is the resume point, not the manual.*
 
 ---
 
@@ -39,9 +43,12 @@ has no advantage over asking a model directly.
 
 ## 2. Where it actually is
 
-**All ten sprints built** (8 partial, 10's experiment blocked — see below).
-Branch `sprint-3-intelligence`; `main` holds the
-stable v1.0.2 demo.
+**All twelve sprints built** (10's experiment blocked — see below). Branch
+`sprint-3-intelligence`; `main` holds the stable v1.0.2 demo.
+
+Sprints 11 (semantic corroboration — measured negative, retained as an
+inspection tool) and 12 (the frozen evaluation set) came after the original
+ten-sprint plan and are covered in §3 and §6.
 
 | # | Sprint | State |
 |---|---|---|
@@ -55,6 +62,8 @@ stable v1.0.2 demo.
 | 8 | Maps, statistics, source exploration | **done** (map now mappable) |
 | 9 | Dataset generation | **done** |
 | 10 | Fine-tuning experiment | **harness done; experiment blocked** |
+| 11 | Semantic corroboration | **done — and measured negative; see §3** |
+| 12 | Frozen evaluation set | **done; ratified 2026-10-16, score 0.7143** |
 
 The pipeline that runs today:
 
@@ -70,10 +79,12 @@ Two paths now exist, and the difference matters:
 /api/ask      RETRIEVE → ANSWER                  (~40-60s, single question)
 ```
 
-**Live dataset** (verified 2026-10-02, after a corpus-growth session):
-**74 documents** · **120 claims** · **78 entities** · 127 embedded chunks across
-66 documents · 25 documents analysed of 66 usable · every document now carrying
-real source attribution (authority tier 5 is empty).
+**Live dataset** (verified 2026-12-08):
+**83 documents** · **365 claims** (all 365 carrying a source document) ·
+**163 entities** · 72 relationships · 118 embedded chunks across 61 documents ·
+145 of 168 locations placed on real coordinates · 39 runs · 5 graded
+evaluations. Every document carries a real source and authority tier — tier 5
+(unattributed) is now empty.
 
 `analyse_corpus.py` is the tool that grew the claims. It filled a real gap:
 `ingest.py` grows what is SEARCHABLE and `/api/run` was the only thing that
@@ -81,9 +92,10 @@ produced CLAIMS — and it fetches from the web, so there was no way to analyse 
 document already in the store. 41 usable documents remain un-analysed, at
 roughly 60-115s each.
 
-**Tests:** 31 · 67 · **81** · 66 · 52 · 45 · 46 · **117** · 65 — all passing.
-(Sprint 3 gained four checks for the contradiction fix; Sprint 9 scales with the
-number of exported examples, which is why it rose.)
+**Tests (2026-12-08):** 49 · 85 · 81 · 86 · 52 · 45 · 46 · **201** · 65 · 43 ·
+103 — **856 checks across eleven suites, all passing**, plus 20 frontend checks
+counted separately because they need Node. Sprint 9 scales with the number of
+exported examples, so 856 is not a constant.
 No test calls a model — anything a model would decide is stubbed, so a suite
 never changes its verdict based on what a model said that day.
 
@@ -134,6 +146,12 @@ characters** (longest document in the corpus: 2,780). It was set for reasoning
 speed and now silently caps retrieval quality too — most documents yield a
 single chunk. Deliberately left unchanged so the demo timing stays predictable;
 it is the cheapest quality lever available. See `DEMO_RUNBOOK.md §0.3`.
+
+> **Since fixed.** `FULLTEXT_CHARS` is now 200,000 — the archive keeps whole
+> articles — and truncation moved to the prompt, where it buys speed:
+> `ANALYSIS_CHARS` 6,000, `EXTRACT_CHARS` 4,000. The longest stored document is
+> now 14,657 characters. **11 documents stored under the old rule are still
+> pinned at exactly 2,000** and cannot be recovered without re-fetching.
 
 ---
 
@@ -363,7 +381,7 @@ to touch this needs to know where the thin ice is.
 
 * **Corroboration cannot fire, and it is NOT a corpus-size problem.** This was
   reported as "the corpus is too small" for several sprints. That explanation is
-  now disproven: **120 claims across 25 analysed documents produced zero
+  now disproven: **365 claims across 83 documents still produce zero
   matches.** Corroboration groups claims by `statement_key`, which requires
   near-identical wording, so two sources stating the same fact in their own
   words never group and never corroborate.
@@ -431,11 +449,63 @@ to touch this needs to know where the thin ice is.
   5 candidates to 2, and the precedence rule correctly blocked the only skip.
   Its benefit has been measured only in synthetic tests (~2.5s rejection vs
   ~150s analysis).
-* **Geography is model-derived.** `finding_locations` holds administrative names
-  and an unpopulated PostGIS point column. No gazetteer, no coordinates, no map.
-  Every row is labelled `model`, and the interface says so.
+* **Geography: the coordinates are trustworthy, the place names are not.**
+  (This bullet used to read "no gazetteer, no coordinates, no map", which has
+  been wrong since Sprint 8 built all three — see the Sprint 8 section above.)
+  The gazetteer is real and 145 of 168 locations now carry PostGIS points, so
+  the map renders. But **what to look up is still extracted by a model**, and
+  it writes non-places into place fields. Visible in today's data: a literal
+  `"None"` string as a place name (39 findings), `"NIRF Top Hundred"`,
+  `"North-Eastern region of India"`, and `"IN"` as a country. These fall back
+  to the country centroid. Rows are labelled by `extraction_method`, so
+  gazetteer-resolved and model-derived are distinguishable.
+* **Alias collapsing has never fired on real data.** The Entities view reads
+  *163 entities · 163 aliases · 0 with more than one spelling collapsed*. The
+  normaliser is exercised by tests, but no two surface forms in this corpus
+  have yet resolved to one record — so "it knows UGC and University Grants
+  Commission are the same body" is implemented and tested, **not demonstrated**.
+* **Off-domain drift still gets through the topical gate.** `OpenAI` (9
+  findings), `Jakarta`, `Japan` and `Hiptage madablota Gaertn` — a plant
+  species, typed as an organisation — are all in the entity table, and the
+  recent-findings feed is dominated by India Semiconductor Mission articles.
+  The gate admits education-adjacent industry news more readily than intended.
 * **It is slow.** A 2-source run takes roughly 9 minutes, CPU-pinned. This is a
   hardware constraint, not a design one.
+
+### Incident 2026-12-08 — two documents lost to an unclean Docker stop
+
+The Docker daemon dropped while the stack was running, killing the PostgreSQL
+container uncleanly. On restart the corpus had gone **85 → 83**: the two rows
+with no `doc_type` and no claims attached did not survive crash recovery,
+consistent with recently committed writes never reaching the host volume.
+
+**Everything else was intact**, and this is the strongest evidence yet for
+invariant 1: 365 claims, **all still pointing at real documents, zero
+orphans**, plus 163 entities, 118 embedded chunks, 39 runs, 5 evaluations, 168
+locations.
+
+`backup.py` was written for exactly this and its docstring had already recorded
+the WSL engine failing four times in one session. The lesson is operational,
+not architectural: **take a dump before any session that matters.**
+
+```bash
+venv\Scripts\python.exe -m backup
+venv\Scripts\python.exe -m backup --verify <file>
+```
+
+### Two counting defects found 2026-12-08, not yet fixed
+
+* **`source_explorer()` inflates its document count.**
+  `analytics/queries.py:225` does `count(d.document_id)` across a join to
+  `findings`, so a document is counted once per claim it produced. The News
+  aggregate row reads **209 documents** against a corpus of 83. The claim
+  counts in the same view are correct. One-word fix:
+  `count(DISTINCT d.document_id)`. Until it is fixed, **do not show the
+  Sources view in a demo** — the number on screen is wrong.
+* **Two endpoints disagree about how many documents exist.**
+  `/api/health` reports `corpus.total = 83`; `/api/analytics/overview` reports
+  `documents = 85`. Health excludes the two rows with no `doc_type`. Neither is
+  lying, but the dashboard can show both.
 
 ---
 
@@ -572,7 +642,9 @@ on it.**
 "Grow the corpus" was the standing next action for several sprints. It has been
 done and it is no longer the binding constraint:
 
-| | then | now |
+*(A historical snapshot. For current figures see §2, verified 2026-12-08.)*
+
+| | before the growth session | after it (2026-10-12) |
 |---|---|---|
 | documents | 42 | 66 (60 analysed) |
 | claims | 23 | **312** |

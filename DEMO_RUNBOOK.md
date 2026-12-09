@@ -110,10 +110,12 @@ actually improves results, in order of impact:
 
 1. **Give it more to read.** The big one, and it needs no code. With one source
    per fact, nothing can ever be confirmed. `python -m ingest --limit 20`.
-2. **Let it read more of each article.** It currently stores only the first
-   **2,000 characters** of every document (`FULLTEXT_CHARS`). That was set to
-   keep the demo fast and it caps quality everywhere downstream — including the
-   new semantic search, which can only index text that was kept.
+2. **Let it reason over more of each article.** The storage cap is gone —
+   `FULLTEXT_CHARS` is 200,000 now, so whole articles are kept and indexed.
+   What still limits quality is the **prompt** cap: `ANALYSIS_CHARS` (6,000)
+   and `EXTRACT_CHARS` (4,000). Raising those is one environment variable and
+   costs run time. Note that 11 documents stored under the old 2,000-character
+   rule are permanently truncated and would need re-fetching.
 3. **Fix silent extraction failures** — pages that yield almost no text and get
    analysed anyway (§1.1).
 4. **Tune the thresholds** against the decisions now being recorded.
@@ -314,8 +316,10 @@ component scores are returned so a result can be explained rather than trusted.
 
 It works — "how are universities regulated in India" returns UGC and AISHE while
 sharing almost no vocabulary with either — but judge it properly only once §3.1
-and §3.2 are done. **It can only index text that was kept**, so the 2,000-char
-cap limits it directly: most documents produce a single chunk.
+and §3.2 are done. **It can only index text that was kept** — which was the
+binding limit while the storage cap was 2,000 characters. That cap is now
+200,000, so new documents chunk properly; the 11 documents stored under the old
+rule are still single-chunk and would need re-fetching.
 
 **Sprint 5 closed the loop.** `POST /api/ask` now answers *from the corpus* —
 in about **40-60 seconds**, against roughly **8 minutes** for a full run. This is
@@ -453,7 +457,7 @@ theory, which is far faster than learning either alone.
 | **Embeddings & vector similarity** | Just added. Why "how are universities regulated" finds UGC without sharing a word with it. Learn cosine similarity and what a 768-dimensional vector *is*. | `retrieval/search.py`, `retrieval/embed.py` |
 | **Chunking strategies** | Everything in retrieval depends on it. Chunk badly and no model can compensate. | `retrieval/chunker.py` |
 | **RAG (Retrieval-Augmented Generation)** | The pattern the next sprint implements: retrieve first, then let the model answer *from* what was retrieved. | Sprint 5, not built yet |
-| **Tokenisation & context windows** | Explains the 2,000-character cap, why chunk size is 1,200, and why a chunk longer than the window is silently truncated. | `models/*.Modelfile` (`num_ctx`) |
+| **Tokenisation & context windows** | Explains the `ANALYSIS_CHARS` prompt cap (6,000 against `num_ctx 4096`), why chunk size is 1,200, and why a prompt longer than the window is silently truncated by the runtime — dropping the tail with no error. | `models/*.Modelfile` (`num_ctx`), `engine.py` |
 
 ### Tier 2 — what makes it trustworthy rather than impressive
 
@@ -498,10 +502,11 @@ Honest, in priority order.
 and now semantic search are all built, tested, and starved. Ingestion needs no
 new code. This is the highest-value hour available.
 
-**2. Raise `FULLTEXT_CHARS` and measure what it costs.**
-Storing 2,000 characters per document caps analysis *and* retrieval. Try 6,000
-on a handful of documents, compare finding quality and run time, and decide with
-numbers. One environment variable.
+**2. Raise `ANALYSIS_CHARS` and measure what it costs.** *(Superseded in part:
+`FULLTEXT_CHARS` has since been raised to 200,000, so storage no longer
+truncates. The prompt cap remains.)* Try 12,000 on a handful of documents,
+compare finding quality against run time, and decide with numbers. One
+environment variable.
 
 **3. Build the frozen evaluation set (10–20 questions).**
 Small is fine. Write the questions, hand-check what a good answer contains, and

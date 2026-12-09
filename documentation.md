@@ -3,6 +3,13 @@
 *Written 2026-10-02, extended the same day. Covers everything committed between
 version 1.0.2 and the completion of all ten planned sprints.*
 
+> **This is a dated narrative, not a current status page.** Its figures were
+> true when it was written and several have since moved — the corpus, the test
+> count, the migration count, and the storage cap in particular. For what is
+> true today see [`COMPLETE_DOCUMENTATION.md`](COMPLETE_DOCUMENTATION.md) or
+> [`docs/STATE.md`](docs/STATE.md). It is kept unedited because it explains
+> *why* each decision was taken, which does not expire.
+
 This document is written in plain English. Where a technical term is unavoidable
 it is explained the first time it appears. For the precise reference material see
 `docs/`; for a one-page status see `docs/STATE.md`.
