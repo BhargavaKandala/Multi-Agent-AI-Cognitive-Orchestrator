@@ -23,8 +23,9 @@ oversold.
 ## Status
 
 **Twelve sprints built.** Two things are blocked on hardware and one on human
-judgement — all three documented in `docs/STATE.md`. Branch
-`sprint-3-intelligence`; `main` holds the older stable v1.0.2 demo.
+judgement — all three documented in `docs/STATE.md`. The default branch is
+`sprint-3-intelligence`, which is what you get from a plain `git clone`;
+`main` is kept as the older stable v1.0.2 demo.
 
 *Measured against the running stack on 2026-12-08.*
 
@@ -124,21 +125,21 @@ You also need roughly **12 GB of free disk space** for the four models.
 
 ### Step 1 — Clone the repository
 
-> **Important: use the `-b sprint-3-intelligence` flag exactly as written.**
-> The default branch `main` holds the older v1.0.2 prototype. Everything this
-> README describes — the twelve sprints, the evaluation set, the dashboard —
-> lives on `sprint-3-intelligence`.
-
 ```bash
-git clone -b sprint-3-intelligence https://github.com/BhargavaKandala/Multi-Agent-AI-Cognitive-Orchestrator.git
+git clone https://github.com/BhargavaKandala/Multi-Agent-AI-Cognitive-Orchestrator.git
 cd Multi-Agent-AI-Cognitive-Orchestrator
 ```
 
-Confirm you are on the right branch — this must print `sprint-3-intelligence`:
+Confirm what you got — this must print `sprint-3-intelligence`:
 
 ```bash
 git branch --show-current
 ```
+
+> **If it prints `main` instead**, you have an older copy. `main` is kept as the
+> stable v1.0.2 prototype and does **not** contain what this README describes.
+> Switch with `git checkout sprint-3-intelligence`, or re-clone with
+> `git clone -b sprint-3-intelligence <url>`.
 
 Everything from here assumes you are in the repository root (the folder
 containing `docker-compose.yml`) unless a step says otherwise.

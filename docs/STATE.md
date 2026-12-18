@@ -43,8 +43,9 @@ has no advantage over asking a model directly.
 
 ## 2. Where it actually is
 
-**All twelve sprints built** (10's experiment blocked — see below). Branch
-`sprint-3-intelligence`; `main` holds the stable v1.0.2 demo.
+**All twelve sprints built** (10's experiment blocked — see below). The default
+branch is `sprint-3-intelligence` (changed from `main` on 2026-12-09, so a plain
+clone now gets the current work); `main` is kept as the stable v1.0.2 demo.
 
 Sprints 11 (semantic corroboration — measured negative, retained as an
 inspection tool) and 12 (the frozen evaluation set) came after the original
