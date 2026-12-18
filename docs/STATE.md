@@ -496,7 +496,7 @@ venv\Scripts\python.exe -m backup --verify <file>
 ### Two counting defects found 2026-12-08, not yet fixed
 
 * **`source_explorer()` inflates its document count.**
-  `analytics/queries.py:225` does `count(d.document_id)` across a join to
+  `analytics/queries.py:224` does `count(d.document_id)` across a join to
   `findings`, so a document is counted once per claim it produced. The News
   aggregate row reads **209 documents** against a corpus of 83. The claim
   counts in the same view are correct. One-word fix:
@@ -570,7 +570,7 @@ worth answering.
 
 **The next action is now what ratification unblocked: fix the over-refusal.**
 Three of the four failures are the refusal prompt (supporting passage ranked #1
-or #2 and the model declined anyway); one is a retrieval miss at rank 38
+or #2 and the model declined anyway); one is a retrieval miss at rank 30
 against `top_k=6`. Both are measurable now — a change either moves 0.7143 or it
 does not. The first attempt at this has already been made and reverted on
 evidence (passes 10 -> 8, uncited answers up 1 -> 4), so the next attempt
@@ -610,7 +610,8 @@ anything. Answers are retained in the saved run for exactly this reason.
 **The four safe misses are now attributed** (`python -m evalset.diagnose
 --failed-only`): three are the refusal prompt, one is retrieval. In the
 starkest case the supporting passage ranked **#1** and the model still
-declined. The retrieval case sits at rank 38 against `top_k=6` and gets worse
+declined. The retrieval case sits at rank 30 against `top_k=6` (38 when the
+index held 139 chunks — `diagnose` recomputes it live) and gets worse
 as `alpha` moves toward keyword matching, so it is not a re-weighting problem.
 Neither is being tuned before ratification — picking `alpha`, `top_k` or a
 refusal instruction by how it scores on an unratified set is overfitting to

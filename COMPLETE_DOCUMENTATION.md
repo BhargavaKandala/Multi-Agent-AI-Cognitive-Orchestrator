@@ -758,8 +758,9 @@ Five things are currently **impossible**, not merely slow:
 2. **Raising `ANALYSIS_CHARS`** so claims come from whole documents rather than
    opening sections.
 3. **Larger models.** 8B is the practical ceiling now.
-4. **Cross-encoder reranking.** The one retrieval miss sits at rank 38 against
-   `top_k=6`; a reranker over the top 50 is the standard fix and far too slow
+4. **Cross-encoder reranking.** The one retrieval miss sits at rank 30 against
+   `top_k=6` (it was rank 38 when the index held 139 chunks; `diagnose`
+   recomputes it live, so the figure moves with the index); a reranker over the top 50 is the standard fix and far too slow
    on a CPU.
 5. **Genuinely parallel agents**, instead of 1.65× against one CPU-pinned
    daemon.
@@ -824,7 +825,7 @@ on the processor.
 
 | Where | What |
 |---|---|
-| `analytics/queries.py:225` | `source_explorer()` counts `count(d.document_id)` across a join to `findings`, so documents are counted once per claim. The News aggregate row reads **209 documents** against a corpus of 83. One-word fix: `count(DISTINCT d.document_id)`. Claim counts in the same view are correct. |
+| `analytics/queries.py:224` | `source_explorer()` counts `count(d.document_id)` across a join to `findings`, so documents are counted once per claim. The News aggregate row reads **209 documents** against a corpus of 83. One-word fix: `count(DISTINCT d.document_id)`. Claim counts in the same view are correct. |
 | `api.py` `/api/health` | **Latent, not currently visible.** Health derives `corpus.total` by summing documents grouped by `doc_type`, while `/api/analytics/overview` counts rows outright. Any document stored without a `doc_type` therefore makes the two endpoints disagree. It reproduced on 2026-12-08 — health said 83, overview said 85 — until the two untyped rows were lost (see below). Both now read 83. The divergence returns the next time an untyped document is stored. |
 
 ### Data loss, 2026-12-08 — two documents

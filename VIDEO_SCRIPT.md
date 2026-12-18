@@ -1,4 +1,4 @@
-# Video Demo — clips, script and timings
+    # Video Demo — clips, script and timings
 
 Three recorded clips of the **real running system**, plus the voiceover to say
 over each one. Nothing here is a mock-up: every frame is Chrome pointed at
@@ -113,14 +113,14 @@ reads **209 documents** against a corpus of 83. The claim counts in that same
 view are right; the document counts are inflated. It is a one-word fix
 (`count(DISTINCT d.document_id)`) that has not been made yet, and filming a
 number you know to be wrong is not a demo, it is a liability. See
-`intel_engine/analytics/queries.py:225`.
+`intel_engine/analytics/queries.py:224`.
 
 ---
 
 ## Questions you will be asked, with the current numbers
 
 **"How do you know it works?"**
-> 856 automated checks across twelve suites, all passing, and **not one of them
+> 856 automated checks across eleven suites, all passing, and **not one of them
 > calls an AI model** — so a test never changes its verdict based on what a
 > model happened to say that day. Plus fourteen frozen questions locked by
 > checksum: 10 of 14 passed, 4 of 4 refusals correct, 0 fabrications, 0 wrong

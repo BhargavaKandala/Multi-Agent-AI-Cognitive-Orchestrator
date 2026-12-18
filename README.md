@@ -100,69 +100,288 @@ costs about 2.5 seconds. So the cheap filters run first.
 
 ---
 
-## Quick start
+## Installation
 
-You need **Python 3.12**, **Docker Desktop**, and **[Ollama](https://ollama.com)**.
+Follow these in order. Each step says **where to run it** and **what you should
+see**. Budget about 30 minutes, most of it waiting for model downloads.
 
-**1. Get the code and install the Python packages**
+**No API keys are required.** Government portals (UGC, AISHE), research papers
+(OpenAlex) and news (Google News RSS) are all key-free. Optional keys only add
+extra sources — see [Optional API keys](#optional-api-keys).
+
+### What you need first
+
+| | Version | Check with | Notes |
+|---|---|---|---|
+| **Python** | 3.12 | `python --version` | 3.13+ is untested. On macOS/Linux use `python3`. |
+| **Docker Desktop** | any current | `docker --version` | Must be **running** before step 4. |
+| **Ollama** | any current | `ollama --version` | From [ollama.com](https://ollama.com). Must be running before step 3. |
+| **Git** | any | `git --version` | |
+
+You also need roughly **12 GB of free disk space** for the four models.
+
+---
+
+### Step 1 — Clone the repository
+
+> **Important: use the `-b sprint-3-intelligence` flag exactly as written.**
+> The default branch `main` holds the older v1.0.2 prototype. Everything this
+> README describes — the twelve sprints, the evaluation set, the dashboard —
+> lives on `sprint-3-intelligence`.
 
 ```bash
-git clone https://github.com/BhargavaKandala/Multi-Agent-AI-Cognitive-Orchestrator.git
-cd Multi-Agent-AI-Cognitive-Orchestrator/intel_engine
+git clone -b sprint-3-intelligence https://github.com/BhargavaKandala/Multi-Agent-AI-Cognitive-Orchestrator.git
+cd Multi-Agent-AI-Cognitive-Orchestrator
+```
+
+Confirm you are on the right branch — this must print `sprint-3-intelligence`:
+
+```bash
+git branch --show-current
+```
+
+Everything from here assumes you are in the repository root (the folder
+containing `docker-compose.yml`) unless a step says otherwise.
+
+---
+
+### Step 2 — Create the virtual environment and install packages
+
+```bash
+cd intel_engine
 python -m venv venv
-.\venv\Scripts\activate          # Windows
+```
+
+Activate it. **Pick the line for your system:**
+
+```bash
+venv\Scripts\activate            # Windows — PowerShell or Command Prompt
+source venv/bin/activate         # macOS / Linux
+```
+
+Your prompt should now start with `(venv)`. Then install:
+
+```bash
 pip install -r ../requirements.txt
 ```
 
-**2. Build the AI models**
+> If PowerShell blocks activation with *"running scripts is disabled on this
+> system"*, run
+> `Set-ExecutionPolicy -Scope CurrentUser RemoteSigned` once, then retry.
+> Alternatively skip activation entirely and call the interpreter by full path,
+> which is what the rest of this README does:
+> `venv\Scripts\python.exe -m pip install -r ../requirements.txt`
 
-They run on your own machine. One qualification, because it matters when you
-describe the project: extraction, planning, embedding and vision are local,
-always — but the *reasoner* has a configured hosted fallback
-(`REASONER_FALLBACK_PROVIDER=sarvam`) that fires **only if the local reasoner
-call raises**. Empty that variable to make the system strictly local.
+---
+
+### Step 3 — Download and build the AI models
+
+**Make sure Ollama is running first** (open the Ollama app, or run `ollama serve`).
+
+Download the four base models. This is the slow part — roughly 9 GB:
 
 ```bash
 ollama pull llama3
 ollama pull llama3.2:3b
 ollama pull moondream
 ollama pull nomic-embed-text
+```
 
+Now build the CPU-pinned variants. **Run these from the `intel_engine` folder**,
+because the `-f` paths are relative:
+
+```bash
 ollama create llama3-cpu      -f ../models/llama3-cpu.Modelfile
 ollama create llama3.2-3b-cpu -f ../models/llama3.2-3b-cpu.Modelfile
 ollama create moondream-cpu   -f ../models/moondream-cpu.Modelfile
 ollama create nomic-embed-cpu -f ../models/nomic-embed-cpu.Modelfile
 ```
 
-Every model is pinned to the processor (`num_gpu 0`) because the graphics driver
-on this machine is broken for AI work — any model that tries to use the card
-crashes.
-
-**3. Copy `.env.example` to `.env`** in the project root. The defaults work; only
-`NEWS_API_KEY` is needed for fetching news.
-
-**4. Start it**
+Check all four exist:
 
 ```bash
-docker compose up -d                                    # the database
+ollama list
+```
+
+You should see `llama3-cpu`, `llama3.2-3b-cpu`, `moondream-cpu` and
+`nomic-embed-cpu`. **The `-cpu` suffix matters** — the application asks for
+those names specifically, and will fail with a model-not-found error if only
+the base models are present.
+
+Each `-cpu` variant sets `num_gpu 0`, which forces processor-only inference.
+That is a workaround for the development machine's broken CUDA driver. If your
+machine has a working GPU you can edit the Modelfiles to drop that line and it
+will run considerably faster, though this is untested.
+
+---
+
+### Step 4 — Create your `.env` file
+
+**It goes in the repository root**, beside `docker-compose.yml` — not inside
+`intel_engine`.
+
+```bash
+cd ..                            # back to the repository root
+copy .env.example .env           # Windows
+cp .env.example .env             # macOS / Linux
+```
+
+**The defaults work as shipped.** You do not need to edit anything to get
+running.
+
+One thing worth changing before you run it: `.env` ships with
+`REASONER_FALLBACK_PROVIDER=sarvam`, a hosted fallback that is tried only if the
+local model errors. Since you have no Sarvam key, set it to empty so failures
+are reported honestly instead of turning into a confusing API error:
+
+```bash
+REASONER_FALLBACK_PROVIDER=
+```
+
+---
+
+### Step 5 — Start the database and create the tables
+
+From the repository root:
+
+```bash
+docker compose up -d
+```
+
+Wait until it reports healthy — this takes a few seconds:
+
+```bash
+docker ps --filter "name=research_intel_db"
+```
+
+Look for `Up ... (healthy)`. **Do not continue until you see it**; the next
+command will hang on a database that is not accepting connections yet.
+
+Now create the schema:
+
+```bash
 cd intel_engine
-venv\Scripts\python.exe -m alembic upgrade head         # set up the tables
+venv\Scripts\python.exe -m alembic upgrade head        # Windows
+venv/bin/python -m alembic upgrade head                # macOS / Linux
+```
+
+Expected final line: `Running upgrade 0009 -> 0010, prompt provenance`.
+Verify with `python -m alembic current`, which should print `0010 (head)`.
+
+---
+
+### Step 6 — Start the application
+
+From `intel_engine`:
+
+```bash
 venv\Scripts\python.exe -m uvicorn api:app --host 127.0.0.1 --port 8000
 ```
 
-Open **http://127.0.0.1:8000**.
+Wait for `Application startup complete.` then open
+**<http://127.0.0.1:8000>** in a browser.
+
+Leave this terminal open — it *is* the server. Use a second terminal for
+everything below.
 
 **There is no build step.** The dashboard is plain JavaScript served straight
 from `static/`. `npm run build` does not exist and would fail.
 
-**Warm the models up** with one throwaway question first. The first run of the
-day is slow because the models have to load.
+---
 
-### Filling the archive
+### Step 7 — Fill the archive *(required — a fresh install has no data)*
+
+**Your database starts completely empty.** The dashboard will load, but it will
+show zero documents, and asking a question returns
+`409 — Nothing is indexed yet`. That is expected, not a bug: the corpus in this
+repository's screenshots was accumulated over months on the author's machine
+and is not committed.
+
+In a **second** terminal, from `intel_engine`, with the server still running:
 
 ```bash
 venv\Scripts\python.exe -m ingest --limit 20          # collect documents
 venv\Scripts\python.exe -m index_corpus --limit 50    # make them searchable
+venv\Scripts\python.exe -m analyse_corpus --limit 10  # extract claims (slow)
+```
+
+What to expect:
+
+| Command | Time | What it does |
+|---|---|---|
+| `ingest` | 1–3 min | Fetches from UGC, AISHE, OpenAlex and Google News. No AI model involved. |
+| `index_corpus` | ~2 s per chunk | Splits documents and embeds them so search works. |
+| `analyse_corpus` | **~76 s per document** | Extracts structured claims. Start with `--limit 10`. |
+
+Run `ingest` a few times over a few days to build a corpus worth querying. Check
+progress at any time:
+
+```bash
+curl http://127.0.0.1:8000/api/health
+```
+
+---
+
+### Step 8 — Verify it works
+
+**Warm the models first.** The first question of the day is slow because the
+models must load into memory — measured at 64.9 s cold versus 14.2 s warm.
+
+In the dashboard, click **Ask the archive** and ask something your corpus
+covers. On a CPU this takes **30–110 seconds**; the panel reports the elapsed
+time and citation count when it lands.
+
+Optionally run the test suite, which needs neither the server nor a model:
+
+```bash
+venv\Scripts\python.exe -m tests.test_sprint1_storage
+```
+
+Expected: `SPRINT 1: 49/49 checks passed`. The full list of eleven suites is
+under [Testing](#testing).
+
+---
+
+### Optional API keys
+
+Everything above works without any key. These only add sources:
+
+| Variable | Adds | Get one from |
+|---|---|---|
+| `NEWS_API_KEY` | NewsAPI as a *secondary* news source. Google News RSS is primary and needs no key. | [newsapi.org](https://newsapi.org) |
+| `DATA_GOV_IN_API_KEY` | data.gov.in datasets. Without it the connector excludes itself. | [data.gov.in](https://data.gov.in) |
+| `OPENALEX_MAILTO` | Not a key — your email, which puts OpenAlex requests in their faster pool. | — |
+
+---
+
+### If something goes wrong
+
+| Symptom | Cause and fix |
+|---|---|
+| `connection timeout expired`, or alembic hangs | Postgres is not up. Run `docker ps` — if the daemon is down, start Docker Desktop, then `docker compose up -d` and wait for `(healthy)`. |
+| `model 'llama3-cpu' not found` | Step 3's `ollama create` commands were skipped or run from the wrong folder. They must run from `intel_engine` for the `../models/` paths to resolve. |
+| `Local model server is not reachable at http://localhost:11434` | Ollama is not running. Open the Ollama app or run `ollama serve`, wait ~10 s. |
+| `409 Nothing is indexed yet` when asking a question | Normal on a fresh install. Complete step 7. |
+| `ImportError: DLL load failed ... An Application Control policy has blocked this file` | Windows Smart App Control blocking a compiled dependency. It is intermittent — **run the command again**, it usually succeeds on the second attempt. |
+| `ModuleNotFoundError` for a project module | You are in the wrong folder. Every `python -m ...` command runs from `intel_engine`, not the repository root. |
+| PowerShell: *"running scripts is disabled"* | See the note in step 2. |
+| Everything is extremely slow | Expected. All models are CPU-pinned — see [What is actually limiting this](#what-is-actually-limiting-this-and-what-a-gpu-would-change). |
+
+### Stopping and resetting
+
+```bash
+docker compose down        # stop the database, keep the data
+docker compose down -v     # stop AND DELETE all stored data — cannot be undone
+```
+
+Press `Ctrl+C` in the server terminal to stop the application.
+
+To back up the knowledge base before anything risky:
+
+```bash
+cd intel_engine
+venv\Scripts\python.exe -m backup
+venv\Scripts\python.exe -m backup --verify <file it just wrote>
 ```
 
 ---
@@ -469,7 +688,8 @@ Last full verification — every line below is actual output, not an estimate:
 - **The system over-refuses.** Four of ten answerable evaluation questions were
   declined although the archive held the material. Attributed: three are the
   refusal instruction (the supporting passage ranked **#1** in one case), one is
-  a genuine retrieval miss at rank 38. Deliberately not tuned yet — loosening a
+  a genuine retrieval miss at rank 30 (38 when the index was larger; `diagnose`
+  recomputes it live). Deliberately not tuned yet — loosening a
   refusal rule is the change most likely to turn cautious misses into
   fabrications, and the 0-fabrication result above is what would be risked.
 - **The evaluation set is ratified, but not independently.** All 14 questions
@@ -585,7 +805,7 @@ not merely slow:
    comfortably; 48 GB runs a 70B at 4-bit. Extraction quality and the
    over-refusal problem are both plausibly model-capacity problems — though that
    is a hypothesis the evaluation set now exists to test, not a conclusion.
-4. **Cross-encoder reranking.** The one retrieval miss sits at rank 38 against
+4. **Cross-encoder reranking.** The one retrieval miss sits at rank 30 against
    `top_k=6`. A reranker over the top 50 is the standard fix and is far too
    slow on a CPU.
 5. **Genuinely parallel agents.** The five agents currently achieve 1.65×

@@ -164,7 +164,7 @@ Say:
 > "It declined four questions it could have answered. I traced each one: three
 > are the instruction telling the AI when to refuse — in one case the right
 > passage was ranked *first* and it still declined — and one is a genuine
-> search miss at rank 38. I have deliberately not adjusted the refusal
+> search miss at rank 30. I have deliberately not adjusted the refusal
 > instruction yet, because loosening it is the change most likely to turn
 > those four cautious misses into four invented answers. I want the question
 > set agreed first so I can prove which way the trade went. I did try once
